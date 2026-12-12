@@ -32,6 +32,7 @@ namespace HomeMake
     public class Wall
     {
         public int id;
+        public int floor;         // 何階か (0 = 1F)
         public Vector2 a;
         public Vector2 b;
         public float thickness = 0.12f;
@@ -48,6 +49,7 @@ namespace HomeMake
     public class Room
     {
         public int id;
+        public int floor;
         public string name = "部屋";
         public List<Vector2> points = new List<Vector2>();
         public Color color = new Color(0.78f, 0.62f, 0.45f);
@@ -98,6 +100,7 @@ namespace HomeMake
     public class FurnitureItem
     {
         public int id;
+        public int floor;
         public string type;
         public Vector2 pos;
         public float rotation;   // Y 軸回転 (度)
@@ -114,17 +117,55 @@ namespace HomeMake
         public bool visible = true;
     }
 
+    /// <summary>階 (1F, 2F …)。elevation はその階の床の高さ (m)。</summary>
+    [Serializable]
+    public class Level
+    {
+        public string name = "1F";
+        public float elevation;
+    }
+
     [Serializable]
     public class HomeProject
     {
-        public int version = 1;
+        public const float DefaultStoryHeight = 2.9f; // 階高 (天井高 2.4m + 床・天井のふところ)
+        public const float SlabThickness = 0.25f;     // 2 階以上の床の厚み (見た目用)
+
+        public int version = 2;
         public int nextId = 1;
+        public List<Level> levels = new List<Level>();
         public List<Wall> walls = new List<Wall>();
         public List<Room> rooms = new List<Room>();
         public List<FurnitureItem> furniture = new List<FurnitureItem>();
         public BackgroundInfo background = new BackgroundInfo();
 
         public int NewId() => nextId++;
+
+        /// <summary>古いデータ (階の情報なし) を読み込んだときにも 1F があるようにする。</summary>
+        public void EnsureLevels()
+        {
+            if (levels == null) levels = new List<Level>();
+            if (levels.Count == 0) levels.Add(new Level { name = "1F", elevation = 0f });
+            int max = levels.Count - 1;
+            foreach (var w in walls) w.floor = Mathf.Clamp(w.floor, 0, max);
+            foreach (var r in rooms) r.floor = Mathf.Clamp(r.floor, 0, max);
+            foreach (var f in furniture) f.floor = Mathf.Clamp(f.floor, 0, max);
+        }
+
+        public float Elevation(int floor)
+        {
+            if (levels == null || levels.Count == 0) return 0f;
+            return levels[Mathf.Clamp(floor, 0, levels.Count - 1)].elevation;
+        }
+
+        public Level AddLevel()
+        {
+            EnsureLevels();
+            var last = levels[levels.Count - 1];
+            var lv = new Level { name = (levels.Count + 1) + "F", elevation = last.elevation + DefaultStoryHeight };
+            levels.Add(lv);
+            return lv;
+        }
 
         public Wall FindWall(int id) => walls.Find(w => w.id == id);
         public Room FindRoom(int id) => rooms.Find(r => r.id == id);
@@ -143,7 +184,7 @@ namespace HomeMake
             foreach (var w in walls) { Add(w.a); Add(w.b); }
             foreach (var r in rooms) foreach (var p in r.points) Add(p);
             foreach (var f in furniture) Add(f.pos);
-            if (any) b.Encapsulate(new Vector3(b.center.x, 2.4f, b.center.z));
+            if (any) b.Encapsulate(new Vector3(b.center.x, Elevation(int.MaxValue) + 2.4f, b.center.z));
             bounds = b;
             return any;
         }

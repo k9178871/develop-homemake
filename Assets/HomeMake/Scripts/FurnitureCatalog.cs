@@ -314,6 +314,29 @@ namespace HomeMake
                     t.localPosition = new Vector3(sx, 0.31f, sz);
                 }
             });
+            // 直階段: 奥 (+Z) に向かって上る。高さは標準の階高 (2.9m) に合わせる
+            Add("stairs", "階段 (直階段)", Categories[4], 0.88f, HomeProject.DefaultStoryHeight, 2.7f, wood, f =>
+            {
+                const int steps = 14;
+                float w = 0.88f, h = HomeProject.DefaultStoryHeight, d = 2.7f;
+                float rise = h / steps, run = d / steps;
+                for (int i = 0; i < steps; i++)
+                {
+                    float top = rise * (i + 1);
+                    float z0 = -d * 0.5f + run * i;
+                    // 段板 + その下を埋める箱 (下から見ても段に見えるよう、段ごとに 1 段分の厚み)
+                    f.Box(new Vector3(0, top - 0.02f, z0 + run * 0.5f), new Vector3(w, 0.04f, run + 0.02f), f.main);
+                    f.Box(new Vector3(0, top - rise * 0.5f - 0.02f, z0 + 0.01f), new Vector3(w - 0.02f, rise, 0.02f), white);
+                }
+                // 側板 (斜め)
+                float len = Mathf.Sqrt(h * h + d * d);
+                float ang = Mathf.Atan2(h, d) * Mathf.Rad2Deg;
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    var side = f.Box(new Vector3(s * (w * 0.5f + 0.015f), h * 0.5f - 0.1f, 0), new Vector3(0.03f, 0.3f, len), white);
+                    side.localRotation = Quaternion.Euler(-ang, 0, 0);
+                }
+            });
         }
     }
 }

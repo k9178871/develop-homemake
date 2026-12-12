@@ -26,6 +26,11 @@ namespace HomeMake
 
         Tool tool = Tool.View;
 
+        // ---- 階 ----
+        int curFloor;           // 今見ている・編集している階 (0 = 1F)
+        float E(int floor) => project.Elevation(floor);
+        float PlanY => E(curFloor) + 3.2f; // 平面図で線やラベルを描く高さ (壁の上)
+
         // ---- 選択 ----
         enum Sel { None, Wall, Opening, Room, Furniture }
         Sel selKind = Sel.None;
@@ -97,7 +102,7 @@ namespace HomeMake
         Vector3 dragGroundLast;
 
         // ---- レイアウト (論理ピクセル) ----
-        Rect topRect, panelRect, viewRect, padRect, toastRect;
+        Rect topRect, panelRect, viewRect, floorRect, padRect, toastRect;
 
         // =====================================================================
         // 起動
@@ -188,9 +193,35 @@ namespace HomeMake
 
         void Rebuild()
         {
+            project.EnsureLevels();
+            curFloor = Mathf.Clamp(curFloor, 0, project.levels.Count - 1);
+            float gy = E(curFloor);
+            if (!Mathf.Approximately(rig.groundY, gy)) rig.SetGround(gy);
+            builder.activeFloor = curFloor;
             builder.wallCutHeight = wallCut && rig.mode != ViewMode.Plan ? 1.0f : 0f;
             builder.isPlanView = rig.mode == ViewMode.Plan;
             builder.Rebuild(project);
+        }
+
+        void SetFloor(int f)
+        {
+            f = Mathf.Clamp(f, 0, project.levels.Count - 1);
+            if (f == curFloor) return;
+            curFloor = f;
+            EndChain();
+            roomPts.Clear();
+            selKind = Sel.None;
+            Rebuild();
+            Toast(project.levels[f].name + " を表示しています");
+        }
+
+        void AddFloorLevel()
+        {
+            RecordUndo();
+            var lv = project.AddLevel();
+            Changed();
+            SetFloor(project.levels.Count - 1);
+            Toast(lv.name + " を追加しました。「壁」で描き始めましょう", 4f);
         }
 
         void SaveNow()
@@ -264,6 +295,7 @@ namespace HomeMake
 
         void Update()
         {
+            EnsureFloorState();
             Ui.UpdateScale();
             ComputeLayout();
             HandleKeyboard();
@@ -294,16 +326,22 @@ namespace HomeMake
                 panelRect = new Rect(10, topH + 10, 340, ph);
                 viewRect = new Rect(W - viewW - 10, H - 56, viewW, 46);
             }
+            // 階の切り替え (1F / 2F / ＋)。PC では表示切り替えの左、スマホではその上の右端
+            int nLevels = project.levels != null ? Mathf.Max(1, project.levels.Count) : 1;
+            float floorW = (nLevels + 1) * 54f + 8f;
+            floorRect = narrow
+                ? new Rect(W - floorW - 6, viewRect.y - 50, floorW, 46)
+                : new Rect(viewRect.x - floorW - 8, viewRect.y, floorW, 46);
             padRect = rig.mode == ViewMode.Walk
                 ? new Rect(narrow ? 10 : W - viewW - 10 - 170, (narrow ? viewRect.y : viewRect.y) - 160, 156, 150)
                 : Rect.zero;
-            toastRect = new Rect(W * 0.5f - 180, viewRect.y - (rig.mode == ViewMode.Walk ? 220 : 60), 360, 44);
+            toastRect = new Rect(W * 0.5f - 180, viewRect.y - (rig.mode == ViewMode.Walk ? 220 : (narrow ? 110 : 60)), 360, 44);
         }
 
         bool IsOverUi(Vector2 screenPos)
         {
             var p = new Vector2(screenPos.x / Ui.Scale, (Screen.height - screenPos.y) / Ui.Scale);
-            return topRect.Contains(p) || panelRect.Contains(p) || viewRect.Contains(p) || (padRect.width > 0 && padRect.Contains(p));
+            return topRect.Contains(p) || panelRect.Contains(p) || viewRect.Contains(p) || floorRect.Contains(p) || (padRect.width > 0 && padRect.Contains(p));
         }
 
         void HandleKeyboard()
@@ -518,7 +556,7 @@ namespace HomeMake
                     p = new Vector2(Mathf.Round(p.x / 0.05f) * 0.05f, Mathf.Round(p.y / 0.05f) * 0.05f);
                     item.pos = p;
                     if (builder.furnitureObjects.TryGetValue(item.id, out var go) && go != null)
-                        go.transform.localPosition = new Vector3(p.x, HomeBuilder.FloorTop, p.y);
+                        go.transform.localPosition = new Vector3(p.x, E(item.floor) + HomeBuilder.FloorTop, p.y);
                     break;
                 }
 
@@ -632,8 +670,8 @@ namespace HomeMake
                 float d = (q - p).sqrMagnitude;
                 if (d < best) { best = d; bestPoint = q; found = true; }
             }
-            foreach (var w in project.walls) { Try(w.a); Try(w.b); }
-            foreach (var r in project.rooms) foreach (var q in r.points) Try(q);
+            foreach (var w in project.walls) if (w.floor == curFloor) { Try(w.a); Try(w.b); }
+            foreach (var r in project.rooms) if (r.floor == curFloor) foreach (var q in r.points) Try(q);
             foreach (var q in roomPts) Try(q);
             if (chainActive) Try(chainStart);
             result = bestPoint;
@@ -644,10 +682,12 @@ namespace HomeMake
         {
             foreach (var w in project.walls)
             {
+                if (w.floor != curFloor) continue;
                 if ((w.a - from).sqrMagnitude < 1e-6f) w.a = to;
                 if ((w.b - from).sqrMagnitude < 1e-6f) w.b = to;
             }
             foreach (var r in project.rooms)
+                if (r.floor == curFloor)
                 for (int i = 0; i < r.points.Count; i++)
                     if ((r.points[i] - from).sqrMagnitude < 1e-6f) r.points[i] = to;
         }
@@ -665,7 +705,7 @@ namespace HomeMake
             RecordUndo();
             project.walls.Add(new Wall
             {
-                id = project.NewId(), a = chainLast, b = p, thickness = newWallThickness, height = newWallHeight,
+                id = project.NewId(), floor = curFloor, a = chainLast, b = p, thickness = newWallThickness, height = newWallHeight,
                 color = MaterialLibrary.Palette[1], pattern = (int)SurfacePattern.Fabric,
             });
             chainLast = p;
@@ -696,7 +736,7 @@ namespace HomeMake
             RecordUndo();
             var room = new Room
             {
-                id = project.NewId(), name = newRoomName, pattern = (int)newRoomPattern,
+                id = project.NewId(), floor = curFloor, name = newRoomName, pattern = (int)newRoomPattern,
                 color = DefaultFloorColor(newRoomPattern), points = new List<Vector2>(roomPts),
             };
             project.rooms.Add(room);
@@ -718,10 +758,11 @@ namespace HomeMake
 
         void AutoFloorFromWalls()
         {
-            if (project.walls.Count == 0) { Toast("先に壁を描いてください"); return; }
+            if (!project.walls.Exists(x => x.floor == curFloor)) { Toast("先にこの階の壁を描いてください"); return; }
             float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
             foreach (var w in project.walls)
             {
+                if (w.floor != curFloor) continue;
                 minX = Mathf.Min(minX, w.a.x, w.b.x); maxX = Mathf.Max(maxX, w.a.x, w.b.x);
                 minY = Mathf.Min(minY, w.a.y, w.b.y); maxY = Mathf.Max(maxY, w.a.y, w.b.y);
             }
@@ -889,7 +930,7 @@ namespace HomeMake
                 p = new Vector2(e.x, e.z);
             }
             p = new Vector2(Mathf.Round(p.x / 0.05f) * 0.05f, Mathf.Round(p.y / 0.05f) * 0.05f);
-            var item = new FurnitureItem { id = project.NewId(), type = def.id, pos = p, rotation = 0f, color = def.defaultColor };
+            var item = new FurnitureItem { id = project.NewId(), floor = curFloor, type = def.id, pos = p, rotation = 0f, color = def.defaultColor };
             project.furniture.Add(item);
             Changed();
             Select(Sel.Furniture, item.id);
@@ -974,7 +1015,7 @@ namespace HomeMake
         {
             lines.Begin();
             bool plan = rig.mode == ViewMode.Plan;
-            float y = plan ? 3.2f : 0.06f;
+            float y = plan ? PlanY : E(curFloor) + 0.06f;
             float px = rig.WorldPerPixel * Ui.Scale;
             Color accent = Ui.Accent;
             Color pointC = new Color(1f, 0.45f, 0.1f);
@@ -988,6 +1029,7 @@ namespace HomeMake
                     var seen = new HashSet<Vector2>();
                     foreach (var w in project.walls)
                     {
+                        if (w.floor != curFloor) continue;
                         if (seen.Add(w.a)) lines.Circle(V(w.a, y), 5f * px, new Color(0.2f, 0.2f, 0.2f, 0.7f), 1.5f * px, 12);
                         if (seen.Add(w.b)) lines.Circle(V(w.b, y), 5f * px, new Color(0.2f, 0.2f, 0.2f, 0.7f), 1.5f * px, 12);
                     }
@@ -1042,8 +1084,8 @@ namespace HomeMake
                 {
                     var w = SelWall;
                     if (w == null) break;
-                    float y = plan ? 3.2f : w.height + 0.02f;
-                    if (wallCut && !plan) y = Mathf.Min(w.height, 1.0f) + 0.02f;
+                    float y = plan ? PlanY : E(w.floor) + w.height + 0.02f;
+                    if (wallCut && !plan && w.floor == curFloor) y = E(w.floor) + Mathf.Min(w.height, 1.0f) + 0.02f;
                     lines.Line(WallOutline(w, 0f, w.Length, y), c, width, true);
                     break;
                 }
@@ -1052,7 +1094,7 @@ namespace HomeMake
                     var w = SelWall;
                     var o = SelOpening;
                     if (w == null || o == null) break;
-                    float y = plan ? 3.2f : 0.06f;
+                    float y = plan ? PlanY : E(w.floor) + 0.06f;
                     lines.Line(WallOutline(w, o.offset - o.width * 0.5f, o.offset + o.width * 0.5f, y, 0.06f), c, width, true);
                     break;
                 }
@@ -1060,7 +1102,7 @@ namespace HomeMake
                 {
                     var r = SelRoom;
                     if (r == null) break;
-                    float y = plan ? 3.2f : HomeBuilder.FloorTop + 0.02f;
+                    float y = plan ? PlanY : E(r.floor) + HomeBuilder.FloorTop + 0.02f;
                     var pts = new List<Vector3>();
                     foreach (var p in r.points) pts.Add(new Vector3(p.x, y, p.y));
                     lines.Line(pts, c, width, true);
@@ -1071,7 +1113,7 @@ namespace HomeMake
                     var f = SelFurniture;
                     var def = f != null ? FurnitureCatalog.Get(f.type) : null;
                     if (def == null) break;
-                    float y = plan ? 3.2f : HomeBuilder.FloorTop + 0.02f;
+                    float y = plan ? PlanY : E(f.floor) + HomeBuilder.FloorTop + 0.02f;
                     var rot = Quaternion.Euler(0, f.rotation, 0);
                     float hx = def.size.x * 0.5f + 0.03f, hz = def.size.z * 0.5f + 0.03f;
                     var center = new Vector3(f.pos.x, y, f.pos.y);
@@ -1104,13 +1146,23 @@ namespace HomeMake
         // 画面 (IMGUI)
         // =====================================================================
 
+        /// <summary>階のデータが空 (古いデータ・Play 中のスクリプト再読み込み) でも落ちないようにする。</summary>
+        void EnsureFloorState()
+        {
+            if (project == null) project = new HomeProject();
+            if (project.levels == null || project.levels.Count == 0) project.EnsureLevels();
+            curFloor = Mathf.Clamp(curFloor, 0, project.levels.Count - 1);
+        }
+
         void OnGUI()
         {
+            EnsureFloorState();
             Ui.Init();
             GUI.matrix = Matrix4x4.Scale(new Vector3(Ui.Scale, Ui.Scale, 1f));
             DrawWorldLabels();
             DrawTopBar();
             DrawViewBar();
+            DrawFloorBar();
             DrawPanel();
             if (rig.mode == ViewMode.Walk) DrawWalkPad();
             DrawToast();
@@ -1139,9 +1191,10 @@ namespace HomeMake
             foreach (var r in project.rooms)
             {
                 if (r.points.Count < 3) continue;
+                if (r.floor != curFloor) continue; // 今の階の部屋だけ名前を出す
                 var c = r.Centroid;
                 float area = r.Area;
-                LabelAt(new Vector3(c.x, plan ? 3f : 0.1f, c.y), $"{r.name}\n{area:0.0}㎡ ({area / 1.62f:0.0}畳)", Ui.tag);
+                LabelAt(new Vector3(c.x, plan ? PlanY - 0.2f : E(r.floor) + 0.1f, c.y), $"{r.name}\n{area:0.0}㎡ ({area / 1.62f:0.0}畳)", Ui.tag);
             }
             // 壁の長さ (平面図で壁ツール中、または壁を選択中)
             if (plan && (tool == Tool.Wall || selKind == Sel.Wall))
@@ -1149,19 +1202,20 @@ namespace HomeMake
                 foreach (var w in project.walls)
                 {
                     if (tool != Tool.Wall && w.id != selId) continue;
+                    if (w.floor != curFloor) continue;
                     var m = (w.a + w.b) * 0.5f;
-                    LabelAt(new Vector3(m.x, 3f, m.y), $"{w.Length:0.00}m", Ui.tag);
+                    LabelAt(new Vector3(m.x, PlanY - 0.2f, m.y), $"{w.Length:0.00}m", Ui.tag);
                 }
             }
             if (tool == Tool.Wall && chainActive && hasHover)
             {
                 var m = (chainLast + hoverPoint) * 0.5f;
-                LabelAt(new Vector3(m.x, 3f, m.y), $"{Vector2.Distance(chainLast, hoverPoint):0.00}m", Ui.tag);
+                LabelAt(new Vector3(m.x, PlanY - 0.2f, m.y), $"{Vector2.Distance(chainLast, hoverPoint):0.00}m", Ui.tag);
             }
             if (tool == Tool.Background && calibStep == 3)
             {
                 var m = (calibA + calibB) * 0.5f;
-                LabelAt(new Vector3(m.x, 3f, m.y), $"→ {calibLength:0.00}m", Ui.tag);
+                LabelAt(new Vector3(m.x, PlanY - 0.2f, m.y), $"→ {calibLength:0.00}m", Ui.tag);
             }
         }
 
@@ -1218,6 +1272,18 @@ namespace HomeMake
                 Rebuild();
             }
             if (Ui.Button("全体")) FrameAll();
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
+        }
+
+        void DrawFloorBar()
+        {
+            GUI.Box(floorRect, GUIContent.none, Ui.panel);
+            GUILayout.BeginArea(new Rect(floorRect.x + 4, floorRect.y + 4, floorRect.width - 8, floorRect.height - 8));
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < project.levels.Count; i++)
+                if (Ui.Button(project.levels[i].name, i == curFloor, GUILayout.Width(50))) SetFloor(i);
+            if (Ui.Button("＋階", false, GUILayout.Width(50))) AddFloorLevel();
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
         }
@@ -1333,7 +1399,10 @@ namespace HomeMake
             GUILayout.Label("操作方法", Ui.title);
             GUILayout.Label("・1本指 (左ドラッグ): 3D では回転、平面図では移動\n・2本指 (右ドラッグ): 移動\n・ピンチ (ホイール): 拡大・縮小\n・下の「歩く」で室内を歩いて見られます", Ui.small);
             Ui.Space();
-            GUILayout.Label($"壁 {project.walls.Count} / 部屋 {project.rooms.Count} / 家具 {project.furniture.Count}", Ui.small);
+            int nw = project.walls.FindAll(x => x.floor == curFloor).Count;
+            int nr = project.rooms.FindAll(x => x.floor == curFloor).Count;
+            int nf = project.furniture.FindAll(x => x.floor == curFloor).Count;
+            GUILayout.Label($"{project.levels[curFloor].name}: 壁 {nw} / 部屋 {nr} / 家具 {nf}", Ui.small);
             Ui.Space();
             if (project.background.hasImage)
             {
@@ -1435,7 +1504,7 @@ namespace HomeMake
             if (Ui.Button("複製"))
             {
                 RecordUndo();
-                var copy = new FurnitureItem { id = project.NewId(), type = f.type, pos = f.pos + new Vector2(0.3f, -0.3f), rotation = f.rotation, color = f.color };
+                var copy = new FurnitureItem { id = project.NewId(), floor = f.floor, type = f.type, pos = f.pos + new Vector2(0.3f, -0.3f), rotation = f.rotation, color = f.color };
                 project.furniture.Add(copy);
                 Changed();
                 Select(Sel.Furniture, copy.id);
