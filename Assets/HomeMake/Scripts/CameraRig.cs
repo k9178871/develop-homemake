@@ -27,6 +27,9 @@ namespace HomeMake
         public float walkPitch = 0f;
         public const float EyeHeight = 1.5f;
 
+        /// <summary>今見ている階の床の高さ。タップ位置の計算や歩くときの目の高さに使う。</summary>
+        public float groundY;
+
         void Awake()
         {
             if (cam == null) cam = GetComponent<Camera>();
@@ -37,7 +40,7 @@ namespace HomeMake
             if (m == ViewMode.Walk && mode != ViewMode.Walk)
             {
                 // 今見ている中心付近に立つ
-                eye = new Vector3(target.x, EyeHeight, target.z);
+                eye = new Vector3(target.x, groundY + EyeHeight, target.z);
                 walkYaw = mode == ViewMode.Orbit ? yaw : 0f;
                 walkPitch = 0f;
             }
@@ -93,8 +96,9 @@ namespace HomeMake
 
         public Ray ScreenRay(Vector2 screen) => cam.ScreenPointToRay(screen);
 
-        public bool ScreenToGround(Vector2 screen, out Vector3 hit, float y = 0f)
+        public bool ScreenToGround(Vector2 screen, out Vector3 hit, float y = float.NaN)
         {
+            if (float.IsNaN(y)) y = groundY;
             var ray = ScreenRay(screen);
             var plane = new Plane(Vector3.up, new Vector3(0f, y, 0f));
             if (plane.Raycast(ray, out float t) && t < 1000f)
@@ -176,18 +180,27 @@ namespace HomeMake
         {
             var rot = Quaternion.Euler(0f, walkYaw, 0f);
             eye += rot * new Vector3(local.x, 0f, local.y);
-            eye.y = EyeHeight;
+            eye.y = groundY + EyeHeight;
+        }
+
+        /// <summary>見る階を変えたときに、カメラの高さを合わせる。</summary>
+        public void SetGround(float y)
+        {
+            groundY = y;
+            target.y = y + 0.5f;
+            eye.y = y + EyeHeight;
+            Apply();
         }
 
         public void Frame(Bounds b)
         {
-            target = new Vector3(b.center.x, 0.5f, b.center.z);
+            target = new Vector3(b.center.x, groundY + 0.5f, b.center.z);
             float size = Mathf.Max(b.size.x, b.size.z, 3f);
             float aspect = Mathf.Max(0.3f, cam.aspect);
             orthoSize = Mathf.Max(b.size.z * 0.5f, b.size.x * 0.5f / aspect) * 1.35f + 0.5f;
             distance = size * 1.4f / Mathf.Min(1f, aspect) + 2f;
             if (mode == ViewMode.Walk)
-                eye = new Vector3(b.center.x, EyeHeight, b.center.z);
+                eye = new Vector3(b.center.x, groundY + EyeHeight, b.center.z);
             Apply();
         }
     }

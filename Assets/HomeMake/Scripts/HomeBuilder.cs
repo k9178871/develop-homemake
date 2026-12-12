@@ -26,6 +26,15 @@ namespace HomeMake
 
         public readonly Dictionary<int, GameObject> furnitureObjects = new Dictionary<int, GameObject>();
 
+        /// <summary>今見ている階。平面図ではこの階だけ、3D ではこの階とその下の階を表示する。</summary>
+        public int activeFloor;
+
+        HomeProject current;
+
+        public bool IsFloorVisible(int floor) => isPlanView ? floor == activeFloor : floor <= activeFloor;
+
+        float Elev(int floor) => current != null ? current.Elevation(floor) : 0f;
+
         void EnsureRoots()
         {
             if (wallsRoot == null) wallsRoot = new GameObject("Walls").transform;
@@ -53,10 +62,11 @@ namespace HomeMake
             Clear(roomsRoot);
             Clear(furnitureRoot);
             furnitureObjects.Clear();
+            current = p;
 
-            foreach (var r in p.rooms) BuildRoom(r);
-            foreach (var w in p.walls) BuildWall(w);
-            foreach (var f in p.furniture) BuildFurniture(f);
+            foreach (var r in p.rooms) if (IsFloorVisible(r.floor)) BuildRoom(r);
+            foreach (var w in p.walls) if (IsFloorVisible(w.floor)) BuildWall(w);
+            foreach (var f in p.furniture) if (IsFloorVisible(f.floor)) BuildFurniture(f);
             UpdateBackground(p.background);
         }
 
@@ -66,9 +76,12 @@ namespace HomeMake
         {
             if (r.points.Count < 3) return;
             var mb = new MeshBuilder();
-            if (!mb.AddFloor(r.points, FloorTop, FloorTop + 0.01f)) return;
+            // 2 階以上は下から見ても床に見えるよう厚みを付ける
+            float thick = r.floor > 0 ? HomeProject.SlabThickness : FloorTop + 0.01f;
+            if (!mb.AddFloor(r.points, FloorTop, thick)) return;
             var go = new GameObject("Room_" + r.id);
             go.transform.SetParent(roomsRoot, false);
+            go.transform.localPosition = new Vector3(0f, Elev(r.floor), 0f);
             var mesh = mb.ToMesh("Room_" + r.id);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
@@ -90,13 +103,20 @@ namespace HomeMake
         {
             float len = w.Length;
             if (len < 0.01f) return;
-            float H = wallCutHeight > 0f ? Mathf.Min(w.height, wallCutHeight) : w.height;
+            float H = w.height;
+            if (w.floor < activeFloor && current != null && w.floor + 1 < current.levels.Count)
+            {
+                // 上の階も表示しているときは、上の階の床の下まで壁を伸ばして隙間をなくす
+                float gap = Elev(w.floor + 1) - Elev(w.floor) + FloorTop - HomeProject.SlabThickness;
+                H = Mathf.Max(H, gap);
+            }
+            if (wallCutHeight > 0f && w.floor == activeFloor) H = Mathf.Min(H, wallCutHeight);
             float t = w.thickness;
             float ext = t * 0.5f; // 角がつながるように両端を壁厚の半分だけ延ばす
 
             var go = new GameObject("Wall_" + w.id);
             go.transform.SetParent(wallsRoot, false);
-            go.transform.localPosition = new Vector3(w.a.x, 0f, w.a.y);
+            go.transform.localPosition = new Vector3(w.a.x, Elev(w.floor), w.a.y);
             go.transform.localRotation = WallRotation(w);
             go.AddComponent<WallRef>().wallId = w.id;
 
@@ -229,7 +249,7 @@ namespace HomeMake
             EnsureRoots();
             var go = FurnitureCatalog.Create(def, f.color, furnitureRoot);
             go.name = "Furniture_" + f.id + "_" + def.id;
-            go.transform.localPosition = new Vector3(f.pos.x, FloorTop, f.pos.y);
+            go.transform.localPosition = new Vector3(f.pos.x, Elev(f.floor) + FloorTop, f.pos.y);
             go.transform.localRotation = Quaternion.Euler(0f, f.rotation, 0f);
             go.AddComponent<FurnitureRef>().furnitureId = f.id;
             furnitureObjects[f.id] = go;
@@ -285,7 +305,7 @@ namespace HomeMake
             if (mf.sharedMesh != null) Destroy(mf.sharedMesh);
             mf.sharedMesh = mesh;
             background.GetComponent<MeshRenderer>().sharedMaterial = MaterialLibrary.Sprite(backgroundTex);
-            background.transform.localPosition = new Vector3(info.origin.x, 0f, info.origin.y);
+            background.transform.localPosition = new Vector3(info.origin.x, Elev(activeFloor), info.origin.y);
         }
     }
 }
