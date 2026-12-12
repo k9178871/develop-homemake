@@ -17,8 +17,8 @@ namespace HomeMake
             Input.simulateMouseWithTouches = true;
 
             // 既存のカメラ・ライトは使わない (シーンの初期オブジェクトと重ならないように)
-            foreach (var c in Object.FindObjectsByType<Camera>(FindObjectsSortMode.None)) c.gameObject.SetActive(false);
-            foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None)) l.gameObject.SetActive(false);
+            foreach (var c in Object.FindObjectsByType<Camera>()) c.gameObject.SetActive(false);
+            foreach (var l in Object.FindObjectsByType<Light>()) l.gameObject.SetActive(false);
 
             // カメラ
             var camGo = new GameObject("Main Camera") { tag = "MainCamera" };
