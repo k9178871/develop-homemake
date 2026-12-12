@@ -20,6 +20,15 @@ namespace HomeMake
     public class HomeBuilder : MonoBehaviour
     {
         public const float FloorTop = 0.02f;
+        static readonly Color FoundationColor = new Color(0.62f, 0.62f, 0.6f);
+
+        /// <summary>家具を置く高さ。屋外の物 (木など) は地面、それ以外はその階の床の上。</summary>
+        public static float FurnitureBaseY(HomeProject p, FurnitureItem f)
+        {
+            var def = FurnitureCatalog.Get(f.type);
+            if (def != null && def.outdoor) return 0f;
+            return (p != null ? p.Elevation(f.floor) : 0f) + FloorTop;
+        }
 
         Transform wallsRoot, roomsRoot, furnitureRoot, roofsRoot, groundRoot;
 
@@ -102,7 +111,8 @@ namespace HomeMake
             if (r.points.Count < 3) return;
             var mb = new MeshBuilder();
             // 2 階以上は下から見ても床に見えるよう厚みを付ける
-            float thick = r.floor > 0 ? HomeProject.SlabThickness : FloorTop + 0.01f;
+            // 1F は床下 (地面との間) を埋める
+            float thick = r.floor > 0 ? HomeProject.SlabThickness : Elev(0) + FloorTop + 0.01f;
             if (!mb.AddFloor(r.points, FloorTop, thick)) return;
             var go = new GameObject("Room_" + r.id);
             go.transform.SetParent(roomsRoot, false);
@@ -183,6 +193,15 @@ namespace HomeMake
                 mb.AddSlopedWallTop(-ext, len + ext, H, top0, top1, t);
             }
 
+            // 1F が地面より高いときは、外壁 (厚い壁) の下に基礎 (コンクリート) を見せる
+            float baseH = w.floor == 0 ? Elev(0) : 0f;
+            if (baseH > 0.001f && t >= 0.14f)
+            {
+                var fb = new MeshBuilder();
+                Segment(fb, -ext - 0.01f, len + ext + 0.01f, -baseH, 0f, t + 0.02f);
+                AddPart(go.transform, "Foundation", fb, MaterialLibrary.Lit(FoundationColor, SurfacePattern.Plain, 0.05f));
+            }
+
             var mesh = mb.ToMesh("Wall_" + w.id);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = MaterialLibrary.Lit(w.color, (SurfacePattern)w.pattern, 0.1f);
@@ -206,8 +225,10 @@ namespace HomeMake
             if (g.points.Count < 3) return;
             // 後の区画ほど少し上に置いて重なりのちらつきを防ぐ。床 (FloorTop) より上には出さない
             float top = Mathf.Min(0.001f * (order + 1), FloorTop - 0.005f);
+            float thick = 0f;
+            if (g.height > 0.001f) { top = g.height; thick = g.height + 0.01f; }   // ポーチ・段など、高さのある区画は地面まで埋める
             var mb = new MeshBuilder();
-            if (!mb.AddFloor(g.points, top, 0f)) return;
+            if (!mb.AddFloor(g.points, top, thick)) return;
             var go = new GameObject("Ground_" + g.id);
             go.transform.SetParent(groundRoot, false);
             var mesh = mb.ToMesh("Ground_" + g.id);
@@ -464,7 +485,7 @@ namespace HomeMake
             EnsureRoots();
             var go = FurnitureCatalog.Create(def, f.color, furnitureRoot);
             go.name = "Furniture_" + f.id + "_" + def.id;
-            go.transform.localPosition = new Vector3(f.pos.x, Elev(f.floor) + FloorTop, f.pos.y);
+            go.transform.localPosition = new Vector3(f.pos.x, FurnitureBaseY(current, f), f.pos.y);
             go.transform.localRotation = Quaternion.Euler(0f, f.rotation, 0f);
             go.AddComponent<FurnitureRef>().furnitureId = f.id;
             furnitureObjects[f.id] = go;

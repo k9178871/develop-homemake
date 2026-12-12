@@ -21,3 +21,7 @@
 .DS_Store
 *.apk
 *.aab
+
+# 個人の家のデータ (ビルドにだけ入れる)
+/[Aa]ssets/Resources/HomeMake/DefaultHouse.json
+/[Aa]ssets/Resources/HomeMake/DefaultHouse.json.meta

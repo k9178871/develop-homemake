@@ -213,6 +213,24 @@ namespace HomeMake
             return ScreenToGround(screen, out p);
         }
 
+        /// <summary>
+        /// 高さと向きはそのままで、水平に動かす (十字ボタン)。dir.x: 画面の右, dir.y: 画面の奥 (平面図では上)。
+        /// 速さは見ている範囲の広さに合わせる。
+        /// </summary>
+        public void Slide(Vector2 dir, float dt)
+        {
+            if (mode == ViewMode.Walk) { Move(dir * 1.4f * dt); return; }
+            float speed = Mathf.Clamp(WorldPerPixel * 400f, 1.0f, 40f) * dt;
+            if (mode == ViewMode.Plan)
+            {
+                target += new Vector3(dir.x, 0f, dir.y) * speed;
+                return;
+            }
+            Vector3 right = transform.right; right.y = 0f; right.Normalize();
+            Vector3 fwd = Vector3.Cross(right, Vector3.up);   // 画面の奥に対応する地面上の向き
+            target += (right * dir.x + fwd * dir.y) * speed;
+        }
+
         /// <summary>ウォークスルーで移動 (x: 横, y: 前)</summary>
         public void Move(Vector2 local)
         {

@@ -149,6 +149,7 @@ namespace HomeMake
         public List<Vector2> points = new List<Vector2>();
         public Color color = new Color(0.74f, 0.67f, 0.55f);
         public int pattern;
+        public float height;                 // 0 なら地面に敷くだけ。ポーチや段は上面の高さ (m)
 
         public float Area => Mathf.Abs(Triangulator.SignedArea(points));
     }

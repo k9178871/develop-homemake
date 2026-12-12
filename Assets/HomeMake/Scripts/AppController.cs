@@ -81,6 +81,7 @@ namespace HomeMake
         // ---- 表示 ----
         bool wallCut;
         bool roofView;          // 「屋根」を選んでいる (家全体に屋根を載せて表示)
+        bool showRoomLabels = true;   // 部屋の名前と広さを表示する
         bool HasRoofs => project.roofs != null && project.roofs.Count > 0;
         bool panelCollapsed;
         Vector2 panelScroll;
@@ -124,6 +125,11 @@ namespace HomeMake
                 LoadBackgroundTexture(img);
                 Toast("前回の続きから開きました");
             }
+            else if (TryLoadBundledHouse(out var house))
+            {
+                project = house;
+                Toast("家のデータを表示しています");
+            }
             else
             {
                 project = SampleHouse.Create();
@@ -131,6 +137,31 @@ namespace HomeMake
             }
             Rebuild();
             FrameAll();
+        }
+
+        /// <summary>
+        /// アプリに同梱した家のデータ (Resources/HomeMake/DefaultHouse.json、書き出した JSON と同じ形) を読む。
+        /// 個人の家のデータなので、ファイルはリポジトリには入れない (.gitignore)。無ければサンプルの家を使う。
+        /// </summary>
+        static bool? hasBundledHouse;
+        static bool HasBundledHouse => hasBundledHouse ??= Resources.Load<TextAsset>("HomeMake/DefaultHouse") != null;
+
+        static bool TryLoadBundledHouse(out HomeProject p)
+        {
+            p = null;
+            var ta = Resources.Load<TextAsset>("HomeMake/DefaultHouse");
+            if (ta == null) return false;
+            try
+            {
+                var pf = JsonUtility.FromJson<ProjectFile>(ta.text);
+                p = pf?.project;
+                return p != null && p.walls != null;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[HomeMake] 同梱の家のデータを読めません: " + e.Message);
+                return false;
+            }
         }
 
         static bool TryLoadJson(string json, out HomeProject p)
@@ -332,7 +363,7 @@ namespace HomeMake
             float topH = narrow ? 96f : 52f;
             topRect = new Rect(0, 0, W, topH);
 
-            float viewW = narrow ? Mathf.Min(W - 12f, 360f) : 380f;
+            float viewW = narrow ? Mathf.Min(W - 12f, 430f) : 456f;
             if (narrow)
             {
                 float ph = panelCollapsed ? 44f : Mathf.Clamp(H * 0.4f, 160f, 380f);
@@ -351,16 +382,17 @@ namespace HomeMake
             floorRect = narrow
                 ? new Rect(W - floorW - 6, viewRect.y - 50, floorW, 46)
                 : new Rect(viewRect.x - floorW - 8, viewRect.y, floorW, 46);
-            padRect = rig.mode == ViewMode.Walk
-                ? new Rect(narrow ? 10 : W - viewW - 10 - 170, (narrow ? viewRect.y : viewRect.y) - 160, 156, 150)
-                : Rect.zero;
-            toastRect = new Rect(W * 0.5f - 180, viewRect.y - (rig.mode == ViewMode.Walk ? 220 : (narrow ? 110 : 60)), 360, 44);
+            // 十字ボタン (移動)。どの表示でも画面の右側に出す
+            padRect = narrow
+                ? new Rect(W - 162, floorRect.y - 156, 156, 150)
+                : new Rect(W - 166, Mathf.Max(topH + 10f, H * 0.5f - 75f), 156, 150);
+            toastRect = new Rect(W * 0.5f - 180, viewRect.y - (narrow ? 110 : 60), 360, 44);
         }
 
         bool IsOverUi(Vector2 screenPos)
         {
             var p = new Vector2(screenPos.x / Ui.Scale, (Screen.height - screenPos.y) / Ui.Scale);
-            return topRect.Contains(p) || panelRect.Contains(p) || viewRect.Contains(p) || floorRect.Contains(p) || (padRect.width > 0 && padRect.Contains(p));
+            return topRect.Contains(p) || panelRect.Contains(p) || viewRect.Contains(p) || floorRect.Contains(p) || padRect.Contains(p);
         }
 
         void HandleKeyboard()
@@ -389,8 +421,14 @@ namespace HomeMake
 
         void HandleWalkMovement()
         {
-            if (rig.mode != ViewMode.Walk) { walkHold = Vector2.zero; return; }
             Vector2 mv = walkHold;
+            walkHold = Vector2.zero;
+            if (rig.mode != ViewMode.Walk)
+            {
+                // 平面図・3D: 十字ボタンで高さと向きを変えずに水平移動
+                if (mv.sqrMagnitude > 0f) rig.Slide(Vector2.ClampMagnitude(mv, 1f), Time.deltaTime);
+                return;
+            }
             if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) mv.y += 1;
             if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) mv.y -= 1;
             if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) mv.x -= 1;
@@ -573,7 +611,7 @@ namespace HomeMake
                     p = new Vector2(Mathf.Round(p.x / 0.05f) * 0.05f, Mathf.Round(p.y / 0.05f) * 0.05f);
                     item.pos = p;
                     if (builder.furnitureObjects.TryGetValue(item.id, out var go) && go != null)
-                        go.transform.localPosition = new Vector3(p.x, E(item.floor) + HomeBuilder.FloorTop, p.y);
+                        go.transform.localPosition = new Vector3(p.x, HomeBuilder.FurnitureBaseY(project, item), p.y);
                     break;
                 }
 
@@ -1169,7 +1207,7 @@ namespace HomeMake
                 {
                     var g = SelectedGround;
                     if (g == null) break;
-                    float y = plan ? PlanY : 0.04f;
+                    float y = plan ? PlanY : g.height + 0.04f;
                     var pts = new List<Vector3>();
                     foreach (var p in g.points) pts.Add(new Vector3(p.x, y, p.y));
                     lines.Line(pts, c, width, true);
@@ -1206,7 +1244,7 @@ namespace HomeMake
                     var f = SelFurniture;
                     var def = f != null ? FurnitureCatalog.Get(f.type) : null;
                     if (def == null) break;
-                    float y = plan ? PlanY : E(f.floor) + HomeBuilder.FloorTop + 0.02f;
+                    float y = plan ? PlanY : HomeBuilder.FurnitureBaseY(project, f) + 0.02f;
                     var rot = Quaternion.Euler(0, f.rotation, 0);
                     float hx = def.size.x * 0.5f + 0.03f, hz = def.size.z * 0.5f + 0.03f;
                     var center = new Vector3(f.pos.x, y, f.pos.y);
@@ -1257,7 +1295,7 @@ namespace HomeMake
             DrawViewBar();
             DrawFloorBar();
             DrawPanel();
-            if (rig.mode == ViewMode.Walk) DrawWalkPad();
+            DrawMovePad();
             DrawToast();
         }
 
@@ -1284,7 +1322,7 @@ namespace HomeMake
             foreach (var r in project.rooms)
             {
                 if (r.points.Count < 3) continue;
-                if (r.floor != curFloor || roofView) continue; // 今の階の部屋だけ名前を出す (屋根表示中は出さない)
+                if (r.floor != curFloor || roofView || !showRoomLabels) continue; // 今の階の部屋だけ名前を出す (屋根表示中は出さない)
                 var c = r.Centroid;
                 float area = r.Area;
                 LabelAt(new Vector3(c.x, plan ? PlanY - 0.2f : E(r.floor) + 0.1f, c.y), $"{r.name}\n{area:0.0}㎡ ({area / 1.62f:0.0}畳)", Ui.tag);
@@ -1364,6 +1402,7 @@ namespace HomeMake
                 wallCut = !wallCut;
                 Rebuild();
             }
+            if (Ui.Button("部屋名", showRoomLabels)) showRoomLabels = !showRoomLabels;
             if (Ui.Button("全体")) FrameAll();
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
@@ -1381,7 +1420,7 @@ namespace HomeMake
             GUILayout.EndArea();
         }
 
-        void DrawWalkPad()
+        void DrawMovePad()
         {
             var r = padRect;
             GUI.Box(r, GUIContent.none, Ui.panel);
@@ -1825,6 +1864,18 @@ namespace HomeMake
             }
             if (FileButton("ファイルから読み込む"))
                 files.PickFile(".json,application/json", OnProjectFilePicked);
+            if (HasBundledHouse && Ui.Button("わが家のデータを開き直す") && TryLoadBundledHouse(out var bundled))
+            {
+                RecordUndo();
+                project = bundled;
+                bgBytes = null;
+                bgImageChanged = true;
+                builder.SetBackgroundTexture(null);
+                selKind = Sel.None;
+                Changed();
+                FrameAll();
+                Toast("家のデータを開き直しました");
+            }
             Ui.Space();
             if (Ui.Button("サンプルの家を開く"))
             {

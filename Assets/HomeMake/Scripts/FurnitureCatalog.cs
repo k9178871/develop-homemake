@@ -16,6 +16,7 @@ namespace HomeMake
         public Vector3 size;        // 幅 (X) x 高さ (Y) x 奥行き (Z) (m)
         public Color defaultColor;
         public Action<FurnitureBuilder> build;
+        public bool outdoor;        // 地面に置く (階の床の高さではなく)
     }
 
     public class FurnitureBuilder
@@ -73,7 +74,7 @@ namespace HomeMake
 
     public static class FurnitureCatalog
     {
-        public static readonly string[] Categories = { "リビング", "ダイニング・キッチン", "寝室・収納", "水まわり", "その他" };
+        public static readonly string[] Categories = { "リビング", "ダイニング・キッチン", "寝室・収納", "水まわり", "その他", "外構" };
 
         static List<FurnitureDef> all;
         static Dictionary<string, FurnitureDef> byId;
@@ -89,9 +90,9 @@ namespace HomeMake
             return id != null && byId.TryGetValue(id, out var d) ? d : null;
         }
 
-        static void Add(string id, string name, string cat, float w, float h, float d, Color c, Action<FurnitureBuilder> build)
+        static void Add(string id, string name, string cat, float w, float h, float d, Color c, Action<FurnitureBuilder> build, bool outdoor = false)
         {
-            var def = new FurnitureDef { id = id, name = name, category = cat, size = new Vector3(w, h, d), defaultColor = c, build = build };
+            var def = new FurnitureDef { id = id, name = name, category = cat, size = new Vector3(w, h, d), defaultColor = c, build = build, outdoor = outdoor };
             all.Add(def);
             byId[id] = def;
         }
@@ -211,6 +212,26 @@ namespace HomeMake
                 f.Box(new Vector3(0, 0.9f, 0), new Vector3(0.65f, 1.8f, 0.68f), f.main, 0.6f);
                 f.Box(new Vector3(0, 1.2f, 0.342f), new Vector3(0.64f, 0.01f, 0.01f), new Color(0.6f, 0.6f, 0.6f));
                 f.Box(new Vector3(0.27f, 1.45f, 0.35f), new Vector3(0.02f, 0.3f, 0.02f), metal, 0.8f);
+            });
+            Add("kitchen_pen", "キッチン (ペニンシュラ 2.7m)", Categories[1], 2.7f, 0.85f, 0.95f, white, f =>
+            {
+                // 片側が壁に付く対面キッチン。-X 側 (壁側) にコンロ、+X 側にシンク。+Z が作業する側
+                f.Box(new Vector3(0, 0.05f, 0.02f), new Vector3(2.7f, 0.1f, 0.9f), dark);
+                f.Box(new Vector3(0, 0.45f, 0), new Vector3(2.7f, 0.7f, 0.92f), f.main);
+                f.Box(new Vector3(0, 0.83f, 0), new Vector3(2.7f, 0.04f, 0.95f), new Color(0.82f, 0.82f, 0.8f), 0.6f);
+                f.Box(new Vector3(0.45f, 0.82f, 0.12f), new Vector3(0.8f, 0.04f, 0.45f), metal, 0.8f);   // シンク
+                f.Cyl(0.45f, 0.85f, -0.17f, 0.03f, 0.3f, metal, 0.8f);                                   // 蛇口
+                f.Box(new Vector3(-0.85f, 0.852f, 0.1f), new Vector3(0.6f, 0.01f, 0.5f), dark, 0.8f);   // コンロ
+                for (int i = 0; i < 4; i++) // 扉の線
+                    f.Box(new Vector3(-0.81f + i * 0.54f, 0.45f, 0.462f), new Vector3(0.01f, 0.66f, 0.01f), new Color(0.75f, 0.75f, 0.75f));
+            });
+            Add("cupboard21", "カップボード (2.1m)", Categories[1], 2.1f, 1.9f, 0.45f, new Color(0.9f, 0.88f, 0.84f), f =>
+            {
+                f.Box(new Vector3(0, 0.45f, 0), new Vector3(2.1f, 0.9f, 0.45f), f.main);
+                f.Box(new Vector3(0, 0.92f, 0), new Vector3(2.1f, 0.04f, 0.45f), new Color(0.6f, 0.6f, 0.6f));
+                f.Box(new Vector3(0, 1.55f, -0.08f), new Vector3(2.1f, 0.7f, 0.3f), f.main);
+                for (int i = 1; i < 3; i++) // 扉の線
+                    f.Box(new Vector3(-1.05f + i * 0.7f, 0.45f, 0.226f), new Vector3(0.01f, 0.86f, 0.01f), new Color(0.75f, 0.75f, 0.73f));
             });
             Add("cupboard", "食器棚", Categories[1], 1.2f, 1.9f, 0.45f, new Color(0.9f, 0.88f, 0.84f), f =>
             {
@@ -337,6 +358,16 @@ namespace HomeMake
                     side.localRotation = Quaternion.Euler(-ang, 0, 0);
                 }
             });
+            // ---- 外構 (地面に置く) ----
+            Add("conifer", "針葉樹 (1.5m)", Categories[5], 0.9f, 1.5f, 0.9f, new Color(0.18f, 0.34f, 0.2f), f =>
+            {
+                f.Cyl(0, 0, 0, 0.09f, 0.3f, new Color(0.36f, 0.26f, 0.17f));
+                // 下ほど太い葉の塊を重ねて円すい形に見せる
+                f.Sphere(new Vector3(0, 0.5f, 0), new Vector3(0.9f, 0.55f, 0.9f), f.main);
+                f.Sphere(new Vector3(0, 0.82f, 0), new Vector3(0.7f, 0.5f, 0.7f), f.main * 1.05f);
+                f.Sphere(new Vector3(0, 1.1f, 0), new Vector3(0.5f, 0.45f, 0.5f), f.main * 1.1f);
+                f.Sphere(new Vector3(0, 1.34f, 0), new Vector3(0.26f, 0.32f, 0.26f), f.main * 1.15f);
+            }, outdoor: true);
         }
     }
 }
