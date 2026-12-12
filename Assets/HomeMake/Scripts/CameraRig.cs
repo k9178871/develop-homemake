@@ -162,7 +162,10 @@ namespace HomeMake
             }
         }
 
-        /// <summary>指定した画面位置を中心にズーム (平面図のとき)</summary>
+        /// <summary>
+        /// 指定した画面位置を中心にズームする (指の下・マウスの下にある場所が画面上で動かない)。
+        /// 平面図と 3D で使う。歩くモードは画角を変えるだけ。
+        /// </summary>
         public void ZoomAt(Vector2 screen, float factor)
         {
             if (mode == ViewMode.Plan && ScreenToGround(screen, out var before))
@@ -172,7 +175,42 @@ namespace HomeMake
                 if (ScreenToGround(screen, out var after))
                     target += before - after;
             }
+            else if (mode == ViewMode.Orbit && TryGetZoomPoint(screen, out var p))
+            {
+                factor = Mathf.Clamp(factor, 0.2f, 5f);
+                float newDist = Mathf.Clamp(distance / factor, 1.5f, 120f);
+                float k = newDist / distance; // 実際の縮小率 (距離の上限・下限で頭打ちになる)
+                if (Mathf.Approximately(k, 1f)) return;
+
+                // 点 p を中心にカメラを相似に動かすと、向きが同じなので p は画面上の同じ位置に残る
+                Vector3 camPos = transform.position;
+                Vector3 newCam = p + (camPos - p) * k;
+                Vector3 fwd = transform.forward;
+
+                // 回転の中心 (target) は今の階の床付近に置き直す。床が前方に無ければ相似のまま
+                float pivotY = groundY + 0.5f;
+                float t = fwd.y < -0.05f ? (pivotY - newCam.y) / fwd.y : -1f;
+                if (t > 1.5f && t < 120f)
+                {
+                    target = newCam + fwd * t;
+                    distance = t;
+                }
+                else
+                {
+                    target = p + (target - p) * k;
+                    distance = newDist;
+                }
+                Apply();
+            }
             else Zoom(factor);
+        }
+
+        /// <summary>ズームの中心にする 3D の点。壁・床・家具に当たればその点、なければ今の階の床の高さの平面。</summary>
+        bool TryGetZoomPoint(Vector2 screen, out Vector3 p)
+        {
+            var ray = ScreenRay(screen);
+            if (Physics.Raycast(ray, out var hit, 500f)) { p = hit.point; return true; }
+            return ScreenToGround(screen, out p);
         }
 
         /// <summary>ウォークスルーで移動 (x: 横, y: 前)</summary>

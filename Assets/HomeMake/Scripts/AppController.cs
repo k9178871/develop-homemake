@@ -404,8 +404,7 @@ namespace HomeMake
                 if (pinchDist > 1f && dist > 1f)
                 {
                     float factor = dist / pinchDist;
-                    if (rig.mode == ViewMode.Plan) rig.ZoomAt(mid, factor);
-                    else rig.Zoom(factor);
+                    rig.ZoomAt(mid, factor); // 2 本指の中点に向かって拡大・縮小
                 }
                 if (rig.mode != ViewMode.Walk) rig.Pan(mid - pinchMid);
                 pinchDist = dist;
@@ -445,8 +444,7 @@ namespace HomeMake
                 if (Mathf.Abs(wheel) > 0.01f && !IsOverUi(pos))
                 {
                     float factor = Mathf.Pow(1.12f, Mathf.Clamp(wheel, -3f, 3f));
-                    if (rig.mode == ViewMode.Plan) rig.ZoomAt(pos, factor);
-                    else rig.Zoom(factor);
+                    rig.ZoomAt(pos, factor); // マウスの位置に向かって拡大・縮小
                 }
                 UpdateHover(pos);
             }
