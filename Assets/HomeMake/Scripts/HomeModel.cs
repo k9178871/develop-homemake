@@ -140,6 +140,58 @@ namespace HomeMake
         public Vector2 Gradient => slopeDir.normalized * pitch;
     }
 
+    /// <summary>地面の区画 (敷地・道路・庭・駐車場など)。地面の高さに平らに描く。後に並ぶものほど上に重なる。</summary>
+    [Serializable]
+    public class GroundArea
+    {
+        public int id;
+        public string name = "敷地";
+        public List<Vector2> points = new List<Vector2>();
+        public Color color = new Color(0.74f, 0.67f, 0.55f);
+        public int pattern;
+
+        public float Area => Mathf.Abs(Triangulator.SignedArea(points));
+    }
+
+    /// <summary>
+    /// カーポート。柱は左右 (幅の両端) に前後 2 本ずつ。屋根は幅の向きに少しアーチになった半透明の板。
+    /// rotation は奥行の向き (前→後ろ) を表す: 0° なら奥行が +z。
+    /// </summary>
+    [Serializable]
+    public class Carport
+    {
+        public int id;
+        public string name = "カーポート";
+        public Vector2 center;
+        public float rotation;
+        public float width = 7.2f;
+        public float depth = 5.027f;
+        public float height = 2.5f;          // 有効高 (地面から梁の下まで)
+        public float rise = 0.18f;           // 屋根のアーチの高さ
+        public Color frameColor = new Color(0.76f, 0.77f, 0.78f);           // サンシルバー
+        public Color roofColor = new Color(0.42f, 0.55f, 0.68f, 0.45f);     // ブルースモーク
+    }
+
+    /// <summary>塀 (下がブロック、上が目隠しフェンス)。points は折れ線 (閉じない)。</summary>
+    [Serializable]
+    public class Fence
+    {
+        public int id;
+        public string name = "塀";
+        public List<Vector2> points = new List<Vector2>();
+        public float blockHeight = 1.0f;     // ブロック積みの高さ (m)
+        public float fenceHeight = 1.0f;     // その上の目隠しフェンスの高さ (m)。0 ならブロックだけ
+        public float blockThickness = 0.12f;
+        public Color blockColor = new Color(0.72f, 0.71f, 0.68f);
+        public int blockPattern = 6;         // SurfacePattern.Brick (目地を見せる)
+        public Color fenceColor = new Color(0.33f, 0.27f, 0.22f);
+
+        public float Length
+        {
+            get { float l = 0f; for (int i = 1; i < points.Count; i++) l += Vector2.Distance(points[i - 1], points[i]); return l; }
+        }
+    }
+
     /// <summary>階 (1F, 2F …)。elevation はその階の床の高さ (m)。</summary>
     [Serializable]
     public class Level
@@ -161,6 +213,9 @@ namespace HomeMake
         public List<Room> rooms = new List<Room>();
         public List<FurnitureItem> furniture = new List<FurnitureItem>();
         public List<Roof> roofs = new List<Roof>();
+        public List<GroundArea> ground = new List<GroundArea>();
+        public List<Fence> fences = new List<Fence>();
+        public List<Carport> carports = new List<Carport>();
         public BackgroundInfo background = new BackgroundInfo();
 
         public int NewId() => nextId++;
@@ -176,6 +231,9 @@ namespace HomeMake
             foreach (var f in furniture) f.floor = Mathf.Clamp(f.floor, 0, max);
             if (roofs == null) roofs = new List<Roof>();
             foreach (var r in roofs) r.floor = Mathf.Clamp(r.floor, 0, max);
+            if (ground == null) ground = new List<GroundArea>();
+            if (fences == null) fences = new List<Fence>();
+            if (carports == null) carports = new List<Carport>();
         }
 
         public float Elevation(int floor)
@@ -188,6 +246,9 @@ namespace HomeMake
         public Room FindRoom(int id) => rooms.Find(r => r.id == id);
         public FurnitureItem FindFurniture(int id) => furniture.Find(f => f.id == id);
         public Roof FindRoof(int id) => roofs?.Find(r => r.id == id);
+        public GroundArea FindGround(int id) => ground?.Find(g => g.id == id);
+        public Fence FindFence(int id) => fences?.Find(f => f.id == id);
+        public Carport FindCarport(int id) => carports?.Find(c => c.id == id);
 
         public bool TryGetBounds(out Bounds bounds)
         {
@@ -202,6 +263,8 @@ namespace HomeMake
             foreach (var w in walls) { Add(w.a); Add(w.b); }
             foreach (var r in rooms) foreach (var p in r.points) Add(p);
             foreach (var f in furniture) Add(f.pos);
+            if (ground != null) foreach (var g in ground) foreach (var p in g.points) Add(p);
+            if (fences != null) foreach (var fc in fences) foreach (var p in fc.points) Add(p);
             if (any) b.Encapsulate(new Vector3(b.center.x, Elevation(int.MaxValue) + 2.4f, b.center.z));
             bounds = b;
             return any;

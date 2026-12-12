@@ -32,7 +32,7 @@ namespace HomeMake
         float PlanY => E(curFloor) + 3.2f; // 平面図で線やラベルを描く高さ (壁の上)
 
         // ---- 選択 ----
-        enum Sel { None, Wall, Opening, Room, Furniture, Roof }
+        enum Sel { None, Wall, Opening, Room, Furniture, Roof, Ground, Fence, Carport }
         Sel selKind = Sel.None;
         int selId;
         int selIndex;
@@ -262,6 +262,9 @@ namespace HomeMake
         Room SelRoom => selKind == Sel.Room ? project.FindRoom(selId) : null;
         FurnitureItem SelFurniture => selKind == Sel.Furniture ? project.FindFurniture(selId) : null;
         Roof SelectedRoof => selKind == Sel.Roof ? project.FindRoof(selId) : null;
+        GroundArea SelectedGround => selKind == Sel.Ground ? project.FindGround(selId) : null;
+        Fence SelectedFence => selKind == Sel.Fence ? project.FindFence(selId) : null;
+        Carport SelectedCarport => selKind == Sel.Carport ? project.FindCarport(selId) : null;
 
         Opening SelOpening
         {
@@ -292,6 +295,9 @@ namespace HomeMake
                 case Sel.Room: ok = SelRoom != null; break;
                 case Sel.Furniture: ok = SelFurniture != null; break;
                 case Sel.Roof: ok = SelectedRoof != null; break;
+                case Sel.Ground: ok = SelectedGround != null; break;
+                case Sel.Fence: ok = SelectedFence != null; break;
+                case Sel.Carport: ok = SelectedCarport != null; break;
                 default: ok = true; break;
             }
             if (!ok) selKind = Sel.None;
@@ -646,6 +652,12 @@ namespace HomeMake
             if (rr != null) { Select(Sel.Room, rr.roomId); return; }
             var rf = c.GetComponentInParent<RoofRef>();
             if (rf != null) { Select(Sel.Roof, rf.roofId); return; }
+            var carportRef = c.GetComponentInParent<CarportRef>();
+            if (carportRef != null) { Select(Sel.Carport, carportRef.carportId); return; }
+            var fenceRef = c.GetComponentInParent<FenceRef>();
+            if (fenceRef != null) { Select(Sel.Fence, fenceRef.fenceId); return; }
+            var gr = c.GetComponentInParent<GroundRef>();
+            if (gr != null) { Select(Sel.Ground, gr.groundId); return; }
             Select(Sel.None, 0);
         }
 
@@ -979,6 +991,18 @@ namespace HomeMake
                     RecordUndo();
                     project.roofs.RemoveAll(r => r.id == selId);
                     break;
+                case Sel.Ground:
+                    RecordUndo();
+                    project.ground.RemoveAll(g => g.id == selId);
+                    break;
+                case Sel.Fence:
+                    RecordUndo();
+                    project.fences.RemoveAll(f => f.id == selId);
+                    break;
+                case Sel.Carport:
+                    RecordUndo();
+                    project.carports.RemoveAll(cp => cp.id == selId);
+                    break;
                 case Sel.Opening:
                 {
                     var w = SelWall;
@@ -1138,6 +1162,42 @@ namespace HomeMake
                     if (rf == null) break;
                     var pts = new List<Vector3>();
                     foreach (var p in rf.points) pts.Add(new Vector3(p.x, rf.BottomAt(p) + rf.thickness + 0.03f, p.y));
+                    lines.Line(pts, c, width, true);
+                    break;
+                }
+                case Sel.Ground:
+                {
+                    var g = SelectedGround;
+                    if (g == null) break;
+                    float y = plan ? PlanY : 0.04f;
+                    var pts = new List<Vector3>();
+                    foreach (var p in g.points) pts.Add(new Vector3(p.x, y, p.y));
+                    lines.Line(pts, c, width, true);
+                    break;
+                }
+                case Sel.Fence:
+                {
+                    var fc = SelectedFence;
+                    if (fc == null) break;
+                    float y = plan ? PlanY : fc.blockHeight + fc.fenceHeight + 0.03f;
+                    var pts = new List<Vector3>();
+                    foreach (var p in fc.points) pts.Add(new Vector3(p.x, y, p.y));
+                    lines.Line(pts, c, width, false);
+                    break;
+                }
+                case Sel.Carport:
+                {
+                    var cp = SelectedCarport;
+                    if (cp == null) break;
+                    float y = plan ? PlanY : cp.height + 0.2f;
+                    var rot = Quaternion.Euler(0f, cp.rotation, 0f);
+                    var ctr = new Vector3(cp.center.x, y, cp.center.y);
+                    float hw = cp.width * 0.5f, hd = cp.depth * 0.5f;
+                    var pts = new List<Vector3>
+                    {
+                        ctr + rot * new Vector3(-hw, 0f, -hd), ctr + rot * new Vector3(hw, 0f, -hd),
+                        ctr + rot * new Vector3(hw, 0f, hd), ctr + rot * new Vector3(-hw, 0f, hd),
+                    };
                     lines.Line(pts, c, width, true);
                     break;
                 }
@@ -1392,6 +1452,9 @@ namespace HomeMake
                         case Sel.Room: return SelRoom != null ? SelRoom.name : "部屋";
                         case Sel.Furniture: return SelFurniture != null ? (FurnitureCatalog.Get(SelFurniture.type)?.name ?? "家具") : "家具";
                         case Sel.Roof: return "屋根";
+                        case Sel.Ground: return SelectedGround != null ? SelectedGround.name : "地面";
+                        case Sel.Fence: return "塀";
+                        case Sel.Carport: return "カーポート";
                         default: return "見る・選ぶ";
                     }
             }
@@ -1428,6 +1491,9 @@ namespace HomeMake
                 case Sel.Room: PanelSelectedRoom(w); return;
                 case Sel.Furniture: PanelSelectedFurniture(w); return;
                 case Sel.Roof: PanelSelectedRoof(w); return;
+                case Sel.Ground: PanelSelectedGround(w); return;
+                case Sel.Fence: PanelSelectedFence(w); return;
+                case Sel.Carport: PanelSelectedCarport(w); return;
             }
             GUILayout.Label("壁・床・ドア・窓・家具をタップすると、色や大きさを変えられます。", Ui.label);
             Ui.Space();
@@ -1516,6 +1582,63 @@ namespace HomeMake
             if (c.HasValue) { RecordUndo(); r.color = c.Value; Changed(); }
             Ui.Space(4);
             if (Ui.Button("この部屋 (床) を削除")) DeleteSelection();
+        }
+
+        void PanelSelectedGround(float w)
+        {
+            var g = SelectedGround;
+            if (g == null) return;
+            GUILayout.Label($"広さ {g.Area:0.00} ㎡ ({g.Area / 3.30579f:0.0} 坪)", Ui.label);
+            GUILayout.Label("色", Ui.small);
+            var c = Ui.Swatches(g.color, w);
+            if (c.HasValue) { RecordUndo(); g.color = c.Value; Changed(); }
+            GUILayout.Label("仕上げ", Ui.small);
+            var pats = MaterialLibrary.FloorPatterns;
+            int pi = ChipGrid(PatternLabels(pats), Array.IndexOf(pats, (SurfacePattern)g.pattern), w);
+            if (pi >= 0) { RecordUndo(); g.pattern = (int)pats[pi]; Changed(); }
+            Ui.Space(4);
+            if (Ui.Button("この区画を削除")) DeleteSelection();
+        }
+
+        void PanelSelectedFence(float w)
+        {
+            var fc = SelectedFence;
+            if (fc == null) return;
+            GUILayout.Label($"長さ {fc.Length:0.00} m", Ui.label);
+            float bh = fc.blockHeight, fh = fc.fenceHeight;
+            if (Ui.Stepper("ブロック", ref bh, 0.1f, 0f, 2.0f)) { RecordUndo(); fc.blockHeight = bh; Changed(); }
+            if (Ui.Stepper("フェンス", ref fh, 0.1f, 0f, 2.0f)) { RecordUndo(); fc.fenceHeight = fh; Changed(); }
+            GUILayout.Label("ブロックの色", Ui.small);
+            var c = Ui.Swatches(fc.blockColor, w);
+            if (c.HasValue) { RecordUndo(); fc.blockColor = c.Value; Changed(); }
+            GUILayout.Label("フェンスの色", Ui.small);
+            c = Ui.Swatches(fc.fenceColor, w);
+            if (c.HasValue) { RecordUndo(); fc.fenceColor = c.Value; Changed(); }
+            Ui.Space(4);
+            if (Ui.Button("この塀を削除")) DeleteSelection();
+        }
+
+        static readonly string[] CarportRoofNames = { "ブルースモーク", "かすみ" };
+        static readonly Color[] CarportRoofColors = { new Color(0.42f, 0.55f, 0.68f, 0.45f), new Color(0.9f, 0.92f, 0.93f, 0.55f) };
+
+        void PanelSelectedCarport(float w)
+        {
+            var cp = SelectedCarport;
+            if (cp == null) return;
+            GUILayout.Label($"幅 {cp.width:0.00} m × 奥行 {cp.depth:0.00} m", Ui.label);
+            float h = cp.height, cw = cp.width, cd = cp.depth;
+            if (Ui.Stepper("高さ", ref h, 0.25f, 2.0f, 3.0f)) { RecordUndo(); cp.height = h; Changed(); }
+            if (Ui.Stepper("幅", ref cw, 0.1f, 2.4f, 10f)) { RecordUndo(); cp.width = cw; Changed(); }
+            if (Ui.Stepper("奥行", ref cd, 0.1f, 2.4f, 8f)) { RecordUndo(); cp.depth = cd; Changed(); }
+            GUILayout.Label("屋根材 (ポリカーボネート)", Ui.small);
+            int cur = Array.FindIndex(CarportRoofColors, x => x == cp.roofColor);
+            int pick = ChipGrid(CarportRoofNames, cur, w);
+            if (pick >= 0 && pick != cur) { RecordUndo(); cp.roofColor = CarportRoofColors[pick]; Changed(); }
+            GUILayout.Label("柱・枠の色", Ui.small);
+            var c = Ui.Swatches(cp.frameColor, w);
+            if (c.HasValue) { RecordUndo(); cp.frameColor = c.Value; Changed(); }
+            Ui.Space(4);
+            if (Ui.Button("このカーポートを削除")) DeleteSelection();
         }
 
         void PanelSelectedRoof(float w)

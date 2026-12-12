@@ -9,6 +9,9 @@ namespace HomeMake
     public class RoomRef : MonoBehaviour { public int roomId; }
     public class FurnitureRef : MonoBehaviour { public int furnitureId; }
     public class RoofRef : MonoBehaviour { public int roofId; }
+    public class GroundRef : MonoBehaviour { public int groundId; }
+    public class FenceRef : MonoBehaviour { public int fenceId; }
+    public class CarportRef : MonoBehaviour { public int carportId; }
 
     /// <summary>
     /// HomeProject (図面データ) から 3D の GameObject を組み立てる。
@@ -18,7 +21,7 @@ namespace HomeMake
     {
         public const float FloorTop = 0.02f;
 
-        Transform wallsRoot, roomsRoot, furnitureRoot, roofsRoot;
+        Transform wallsRoot, roomsRoot, furnitureRoot, roofsRoot, groundRoot;
 
         /// <summary>屋根を表示するか (「屋根」を選んでいるとき。壁を低くしているときは出さない)</summary>
         public bool showRoofs;
@@ -47,7 +50,9 @@ namespace HomeMake
             if (roomsRoot == null) roomsRoot = new GameObject("Rooms").transform;
             if (furnitureRoot == null) furnitureRoot = new GameObject("Furniture").transform;
             if (roofsRoot == null) roofsRoot = new GameObject("Roofs").transform;
+            if (groundRoot == null) groundRoot = new GameObject("Ground").transform;
             roofsRoot.SetParent(transform, false);
+            groundRoot.SetParent(transform, false);
             wallsRoot.SetParent(transform, false);
             roomsRoot.SetParent(transform, false);
             furnitureRoot.SetParent(transform, false);
@@ -70,8 +75,18 @@ namespace HomeMake
             Clear(roomsRoot);
             Clear(furnitureRoot);
             Clear(roofsRoot);
+            Clear(groundRoot);
             furnitureObjects.Clear();
             current = p;
+
+            if (p.ground != null)
+                for (int i = 0; i < p.ground.Count; i++) BuildGround(p.ground[i], i);
+            // 塀は地面にあるので、平面図では 1F と屋根の表示のときだけ出す (2F の平面図では邪魔になる)
+            if (!isPlanView || activeFloor == 0 || showRoofs)
+            {
+                if (p.fences != null) foreach (var f in p.fences) BuildFence(f);
+                if (p.carports != null) foreach (var c in p.carports) BuildCarport(c);
+            }
 
             foreach (var r in p.rooms) if (IsFloorVisible(r.floor)) BuildRoom(r);
             foreach (var w in p.walls) if (IsFloorVisible(w.floor)) BuildWall(w);
@@ -182,6 +197,160 @@ namespace HomeMake
             foreach (var r in current.roofs)
                 if (r.floor == w.floor && RoofVisible(r) && Triangulator.Contains(r.points, mid)) return r;
             return null;
+        }
+
+        // ---------------- 地面 (敷地・道路・庭) ----------------
+
+        void BuildGround(GroundArea g, int order)
+        {
+            if (g.points.Count < 3) return;
+            // 後の区画ほど少し上に置いて重なりのちらつきを防ぐ。床 (FloorTop) より上には出さない
+            float top = Mathf.Min(0.001f * (order + 1), FloorTop - 0.005f);
+            var mb = new MeshBuilder();
+            if (!mb.AddFloor(g.points, top, 0f)) return;
+            var go = new GameObject("Ground_" + g.id);
+            go.transform.SetParent(groundRoot, false);
+            var mesh = mb.ToMesh("Ground_" + g.id);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = MaterialLibrary.Lit(g.color, (SurfacePattern)g.pattern, 0.05f);
+            go.AddComponent<MeshCollider>().sharedMesh = mesh;
+            go.AddComponent<GroundRef>().groundId = g.id;
+        }
+
+        // ---------------- 塀 (ブロック + 目隠しフェンス) ----------------
+
+        const float PostSize = 0.06f, PostSpan = 2.0f, BoardH = 0.1f, BoardGap = 0.02f, BoardT = 0.018f;
+
+        void BuildFence(Fence f)
+        {
+            if (f.points.Count < 2) return;
+            var root = new GameObject("Fence_" + f.id);
+            root.transform.SetParent(groundRoot, false);
+            root.AddComponent<FenceRef>().fenceId = f.id;
+            float t = Mathf.Max(0.05f, f.blockThickness);
+            float bh = Mathf.Max(0f, f.blockHeight), fh = Mathf.Max(0f, f.fenceHeight);
+            // 壁を低くしているときは塀も低くする (中が見えるように)
+            if (wallCutHeight > 0f) { bh = Mathf.Min(bh, wallCutHeight * 0.5f); fh = 0f; }
+            var blockMat = MaterialLibrary.Lit(f.blockColor, (SurfacePattern)f.blockPattern, 0.05f);
+            var fenceMat = MaterialLibrary.Lit(f.fenceColor, SurfacePattern.Plain, 0.2f);
+
+            for (int i = 1; i < f.points.Count; i++)
+            {
+                Vector2 a = f.points[i - 1], b = f.points[i];
+                Vector2 d = b - a;
+                float len = d.magnitude;
+                if (len < 1e-3f) continue;
+                // 角では隣の区間と重ねてすき間をなくす
+                float e0 = i > 1 ? t * 0.5f : 0f, e1 = i < f.points.Count - 1 ? t * 0.5f : 0f;
+                var seg = new GameObject("Seg" + i);
+                seg.transform.SetParent(root.transform, false);
+                seg.transform.localPosition = new Vector3(a.x, 0f, a.y);
+                seg.transform.localRotation = Quaternion.LookRotation(new Vector3(d.x, 0f, d.y));   // ローカル +z が塀の向き
+
+                if (bh > 0f)
+                {
+                    var mb = new MeshBuilder();
+                    mb.AddBox(new Vector3(0f, bh * 0.5f, (len + e1 - e0) * 0.5f), new Vector3(t, bh, len + e0 + e1), true);
+                    AddPart(seg.transform, "Block", mb, blockMat);
+                }
+                if (fh > 0f)
+                {
+                    var mb = new MeshBuilder();
+                    // 柱 (2m おき程度)
+                    int posts = Mathf.Max(1, Mathf.CeilToInt(len / PostSpan));
+                    for (int k = 0; k <= posts; k++)
+                    {
+                        if (k == 0 && i > 1) continue;   // 角の柱は前の区間が立てている
+                        float z = len * k / posts;
+                        mb.AddBox(new Vector3(0f, bh + fh * 0.5f, z), new Vector3(PostSize, fh, PostSize));
+                    }
+                    // 横板 (上から詰めて並べる。すき間は 2cm)
+                    int boards = Mathf.Max(1, Mathf.FloorToInt((fh + BoardGap) / (BoardH + BoardGap)));
+                    for (int k = 0; k < boards; k++)
+                    {
+                        float top = bh + fh - k * (BoardH + BoardGap);
+                        mb.AddBox(new Vector3(0f, top - BoardH * 0.5f, (len + e1 - e0) * 0.5f), new Vector3(BoardT, BoardH, len + e0 + e1));
+                    }
+                    AddPart(seg.transform, "Fence", mb, fenceMat);
+                }
+            }
+        }
+
+        // ---------------- カーポート ----------------
+
+        const int CarportArcSegments = 16;
+        static readonly Dictionary<Color, Material> tintedGlass = new Dictionary<Color, Material>();
+
+        void BuildCarport(Carport c)
+        {
+            float W = Mathf.Max(1f, c.width), D = Mathf.Max(1f, c.depth), H = Mathf.Max(1.5f, c.height);
+            var root = new GameObject("Carport_" + c.id);
+            root.transform.SetParent(groundRoot, false);
+            root.transform.localPosition = new Vector3(c.center.x, 0f, c.center.y);
+            root.transform.localRotation = Quaternion.Euler(0f, c.rotation, 0f);   // ローカル x = 幅, z = 奥行
+            root.AddComponent<CarportRef>().carportId = c.id;
+
+            const float post = 0.1f, beamW = 0.08f, beamH = 0.16f, edgeH = 0.08f;
+            float px = W * 0.5f - 0.3f;              // 柱は両端から少し内側
+            float pz = D * 0.5f - 0.45f;
+            float beamTop = H + beamH;
+            // 屋根の高さ: 幅の中央で rise だけ高いアーチ (両端は梁の上)
+            float Y(float x) { float r = x / (W * 0.5f); return beamTop + c.rise * (1f - r * r); }
+
+            var frame = new MeshBuilder();
+            foreach (float sx in new[] { -px, px })
+            {
+                foreach (float sz in new[] { -pz, pz })
+                    frame.AddBox(new Vector3(sx, H * 0.5f, sz), new Vector3(post, H, post));
+                frame.AddBox(new Vector3(sx, H + beamH * 0.5f, 0f), new Vector3(beamW, beamH, D));   // 桁 (前後に通る梁)
+            }
+            // 前枠・後枠 (アーチに沿った帯) と、屋根を受ける垂木 (約 0.9m おき)
+            int rafters = Mathf.Max(2, Mathf.RoundToInt(D / 0.9f));
+            for (int k = 0; k <= rafters; k++)
+            {
+                float z = -D * 0.5f + D * k / rafters;
+                bool edge = k == 0 || k == rafters;
+                float h = edge ? edgeH : 0.04f, t = edge ? 0.05f : 0.03f;
+                for (int i = 0; i < CarportArcSegments; i++)
+                {
+                    float x0 = -W * 0.5f + W * i / CarportArcSegments, x1 = -W * 0.5f + W * (i + 1) / CarportArcSegments;
+                    float y0 = Y(x0), y1 = Y(x1);
+                    foreach (float side in new[] { -t * 0.5f, t * 0.5f })
+                        frame.AddQuad(new Vector3(x0, y0 - h, z + side), new Vector3(x1, y1 - h, z + side),
+                                      new Vector3(x1, y1, z + side), new Vector3(x0, y0, z + side), new Vector3(0f, 0f, Mathf.Sign(side)));
+                    frame.AddQuad(new Vector3(x0, y0 - h, z - t * 0.5f), new Vector3(x1, y1 - h, z - t * 0.5f),
+                                  new Vector3(x1, y1 - h, z + t * 0.5f), new Vector3(x0, y0 - h, z + t * 0.5f), Vector3.down);
+                }
+            }
+            AddPart(root.transform, "Frame", frame, MaterialLibrary.Lit(c.frameColor, SurfacePattern.Plain, 0.45f));
+
+            // 屋根板 (ポリカーボネート): 表裏の両面を張る
+            var roof = new MeshBuilder();
+            for (int i = 0; i < CarportArcSegments; i++)
+            {
+                float x0 = -W * 0.5f + W * i / CarportArcSegments, x1 = -W * 0.5f + W * (i + 1) / CarportArcSegments;
+                Vector3 a = new Vector3(x0, Y(x0), -D * 0.5f), b = new Vector3(x1, Y(x1), -D * 0.5f);
+                Vector3 cc = new Vector3(x1, Y(x1), D * 0.5f), d = new Vector3(x0, Y(x0), D * 0.5f);
+                Vector3 up = Vector3.Cross(new Vector3(0f, 0f, 1f), b - a).normalized;   // アーチの外向き
+                if (up.y < 0f) up = -up;
+                roof.AddQuad(a, b, cc, d, up);
+                roof.AddQuad(a, b, cc, d, -up);
+            }
+            if (!tintedGlass.TryGetValue(c.roofColor, out var roofMat))
+                tintedGlass[c.roofColor] = roofMat = new Material(MaterialLibrary.Glass) { color = c.roofColor };
+            AddPart(root.transform, "Roof", roof, roofMat);
+        }
+
+        static void AddPart(Transform parent, string name, MeshBuilder mb, Material mat)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var mesh = mb.ToMesh(name);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            go.AddComponent<MeshCollider>().sharedMesh = mesh;
         }
 
         // ---------------- 屋根 ----------------
