@@ -117,6 +117,29 @@ namespace HomeMake
         public bool visible = true;
     }
 
+    /// <summary>
+    /// 屋根 (平らな板を傾けたもの。片流れ屋根。切妻は 2 枚で表せる)。
+    /// 下面の高さ = height + (p - origin)・slopeDir × pitch  (m, 地面からの高さ)
+    /// </summary>
+    [Serializable]
+    public class Roof
+    {
+        public int id;
+        public int floor;                 // どの階の上に載るか (この階を 3D で見ているときに表示)
+        public string name = "屋根";
+        public List<Vector2> points = new List<Vector2>(); // 軒の出を含む外形
+        public float height = 5.6f;       // origin での下面の高さ
+        public Vector2 origin;
+        public Vector2 slopeDir = Vector2.right; // 上る向き (長さ 1)
+        public float pitch = 0.15f;       // 勾配 (1.5/10 なら 0.15)
+        public float thickness = 0.2f;
+        public Color color = new Color(0.27f, 0.29f, 0.32f);
+        public int pattern;
+
+        public float BottomAt(Vector2 p) => height + Vector2.Dot(p - origin, slopeDir.normalized) * pitch;
+        public Vector2 Gradient => slopeDir.normalized * pitch;
+    }
+
     /// <summary>階 (1F, 2F …)。elevation はその階の床の高さ (m)。</summary>
     [Serializable]
     public class Level
@@ -137,6 +160,7 @@ namespace HomeMake
         public List<Wall> walls = new List<Wall>();
         public List<Room> rooms = new List<Room>();
         public List<FurnitureItem> furniture = new List<FurnitureItem>();
+        public List<Roof> roofs = new List<Roof>();
         public BackgroundInfo background = new BackgroundInfo();
 
         public int NewId() => nextId++;
@@ -150,6 +174,8 @@ namespace HomeMake
             foreach (var w in walls) w.floor = Mathf.Clamp(w.floor, 0, max);
             foreach (var r in rooms) r.floor = Mathf.Clamp(r.floor, 0, max);
             foreach (var f in furniture) f.floor = Mathf.Clamp(f.floor, 0, max);
+            if (roofs == null) roofs = new List<Roof>();
+            foreach (var r in roofs) r.floor = Mathf.Clamp(r.floor, 0, max);
         }
 
         public float Elevation(int floor)
@@ -158,18 +184,10 @@ namespace HomeMake
             return levels[Mathf.Clamp(floor, 0, levels.Count - 1)].elevation;
         }
 
-        public Level AddLevel()
-        {
-            EnsureLevels();
-            var last = levels[levels.Count - 1];
-            var lv = new Level { name = (levels.Count + 1) + "F", elevation = last.elevation + DefaultStoryHeight };
-            levels.Add(lv);
-            return lv;
-        }
-
         public Wall FindWall(int id) => walls.Find(w => w.id == id);
         public Room FindRoom(int id) => rooms.Find(r => r.id == id);
         public FurnitureItem FindFurniture(int id) => furniture.Find(f => f.id == id);
+        public Roof FindRoof(int id) => roofs?.Find(r => r.id == id);
 
         public bool TryGetBounds(out Bounds bounds)
         {

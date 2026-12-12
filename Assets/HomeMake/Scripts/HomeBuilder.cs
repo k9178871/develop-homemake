@@ -8,6 +8,7 @@ namespace HomeMake
     public class OpeningRef : MonoBehaviour { public int wallId; public int index; }
     public class RoomRef : MonoBehaviour { public int roomId; }
     public class FurnitureRef : MonoBehaviour { public int furnitureId; }
+    public class RoofRef : MonoBehaviour { public int roofId; }
 
     /// <summary>
     /// HomeProject (図面データ) から 3D の GameObject を組み立てる。
@@ -17,7 +18,12 @@ namespace HomeMake
     {
         public const float FloorTop = 0.02f;
 
-        Transform wallsRoot, roomsRoot, furnitureRoot;
+        Transform wallsRoot, roomsRoot, furnitureRoot, roofsRoot;
+
+        /// <summary>屋根を表示するか (「屋根」を選んでいるとき。壁を低くしているときは出さない)</summary>
+        public bool showRoofs;
+
+        bool RoofVisible(Roof r) => showRoofs && wallCutHeight <= 0f && r.floor <= activeFloor && r.points.Count >= 3;
         GameObject background;
         Texture2D backgroundTex;
 
@@ -40,6 +46,8 @@ namespace HomeMake
             if (wallsRoot == null) wallsRoot = new GameObject("Walls").transform;
             if (roomsRoot == null) roomsRoot = new GameObject("Rooms").transform;
             if (furnitureRoot == null) furnitureRoot = new GameObject("Furniture").transform;
+            if (roofsRoot == null) roofsRoot = new GameObject("Roofs").transform;
+            roofsRoot.SetParent(transform, false);
             wallsRoot.SetParent(transform, false);
             roomsRoot.SetParent(transform, false);
             furnitureRoot.SetParent(transform, false);
@@ -61,11 +69,13 @@ namespace HomeMake
             Clear(wallsRoot);
             Clear(roomsRoot);
             Clear(furnitureRoot);
+            Clear(roofsRoot);
             furnitureObjects.Clear();
             current = p;
 
             foreach (var r in p.rooms) if (IsFloorVisible(r.floor)) BuildRoom(r);
             foreach (var w in p.walls) if (IsFloorVisible(w.floor)) BuildWall(w);
+            if (p.roofs != null) foreach (var rf in p.roofs) if (RoofVisible(rf)) BuildRoof(rf);
             foreach (var f in p.furniture) if (IsFloorVisible(f.floor)) BuildFurniture(f);
             UpdateBackground(p.background);
         }
@@ -147,10 +157,46 @@ namespace HomeMake
             }
             if (len + ext - cursor > 0.001f) Segment(mb, cursor, len + ext, 0f, H, t);
 
+            // 屋根の下にある (天井まである) 壁は、屋根の下面まで伸ばして隙間をなくす
+            var roof = RoofAbove(w);
+            if (roof != null && Mathf.Approximately(H, w.height))
+            {
+                float elev = Elev(w.floor);
+                Vector2 d = w.Dir;
+                float top0 = roof.BottomAt(w.a + d * -ext) - elev;
+                float top1 = roof.BottomAt(w.a + d * (len + ext)) - elev;
+                mb.AddSlopedWallTop(-ext, len + ext, H, top0, top1, t);
+            }
+
             var mesh = mb.ToMesh("Wall_" + w.id);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = MaterialLibrary.Lit(w.color, (SurfacePattern)w.pattern, 0.1f);
             go.AddComponent<MeshCollider>().sharedMesh = mesh;
+        }
+
+        /// <summary>この壁の真上にある (表示中の) 屋根。低い壁 (手すりなど) は対象外。</summary>
+        Roof RoofAbove(Wall w)
+        {
+            if (current?.roofs == null || w.height < 2.0f) return null;
+            Vector2 mid = (w.a + w.b) * 0.5f;
+            foreach (var r in current.roofs)
+                if (r.floor == w.floor && RoofVisible(r) && Triangulator.Contains(r.points, mid)) return r;
+            return null;
+        }
+
+        // ---------------- 屋根 ----------------
+
+        void BuildRoof(Roof r)
+        {
+            var mb = new MeshBuilder();
+            if (!mb.AddSlopedSlab(r.points, r.origin, r.height, r.Gradient, r.thickness)) return;
+            var go = new GameObject("Roof_" + r.id);
+            go.transform.SetParent(roofsRoot, false);
+            var mesh = mb.ToMesh("Roof_" + r.id);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = MaterialLibrary.Lit(r.color, (SurfacePattern)r.pattern, 0.25f);
+            go.AddComponent<MeshCollider>().sharedMesh = mesh;
+            go.AddComponent<RoofRef>().roofId = r.id;
         }
 
         static void Segment(MeshBuilder mb, float x0, float x1, float y0, float y1, float t)

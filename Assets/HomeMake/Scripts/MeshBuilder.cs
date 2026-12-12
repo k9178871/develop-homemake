@@ -101,6 +101,100 @@ namespace HomeMake
             return true;
         }
 
+        /// <summary>四角形 a-b-c-d を 1 枚追加する。outward の側が表になる。</summary>
+        public void AddQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 outward)
+        {
+            Vector3 n = outward.normalized;
+            int s = verts.Count;
+            verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
+            for (int k = 0; k < 4; k++) normals.Add(n);
+            float len = (b - a).magnitude;
+            uvs.Add(new Vector2(0, a.y)); uvs.Add(new Vector2(len, b.y));
+            uvs.Add(new Vector2(len, c.y)); uvs.Add(new Vector2(0, d.y));
+            // Cross(p1-p0, p2-p0) が表側を向くように並べる
+            if (Vector3.Dot(Vector3.Cross(b - a, c - a), n) >= 0f)
+            {
+                tris.Add(s); tris.Add(s + 1); tris.Add(s + 2);
+                tris.Add(s); tris.Add(s + 2); tris.Add(s + 3);
+            }
+            else
+            {
+                tris.Add(s); tris.Add(s + 2); tris.Add(s + 1);
+                tris.Add(s); tris.Add(s + 3); tris.Add(s + 2);
+            }
+        }
+
+        /// <summary>
+        /// 傾いた板 (屋根) を追加する。下面の高さは bottomAt(p) = h0 + (p - origin)・grad。
+        /// </summary>
+        public bool AddSlopedSlab(IList<Vector2> poly, Vector2 origin, float h0, Vector2 grad, float thickness)
+        {
+            var tri = Triangulator.Triangulate(poly);
+            if (tri == null) return false;
+            float Bottom(Vector2 p) => h0 + Vector2.Dot(p - origin, grad);
+            Vector3 up = new Vector3(-grad.x, 1f, -grad.y).normalized;
+
+            // 上面
+            int top = verts.Count;
+            foreach (var p in poly)
+            {
+                verts.Add(new Vector3(p.x, Bottom(p) + thickness, p.y));
+                normals.Add(up);
+                uvs.Add(new Vector2(p.x, p.y));
+            }
+            tris.AddRange(OffsetIndices(tri, top));
+
+            // 下面 (裏返し)
+            int bot = verts.Count;
+            foreach (var p in poly)
+            {
+                verts.Add(new Vector3(p.x, Bottom(p), p.y));
+                normals.Add(-up);
+                uvs.Add(new Vector2(p.x, p.y));
+            }
+            for (int i = 0; i + 2 < tri.Count; i += 3)
+            {
+                tris.Add(bot + tri[i]); tris.Add(bot + tri[i + 2]); tris.Add(bot + tri[i + 1]);
+            }
+
+            // 側面 (軒先・けらば)
+            bool ccw = Triangulator.SignedArea(poly) > 0f;
+            for (int i = 0; i < poly.Count; i++)
+            {
+                Vector2 a = poly[i], b = poly[(i + 1) % poly.Count];
+                Vector2 d = b - a;
+                if (d.sqrMagnitude < 1e-8f) continue;
+                Vector2 o = ccw ? new Vector2(d.y, -d.x) : new Vector2(-d.y, d.x);
+                float ya = Bottom(a), yb = Bottom(b);
+                AddQuad(new Vector3(a.x, ya, a.y), new Vector3(b.x, yb, b.y),
+                        new Vector3(b.x, yb + thickness, b.y), new Vector3(a.x, ya + thickness, a.y),
+                        new Vector3(o.x, 0f, o.y));
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 壁のローカル座標 (壁は +X 方向、厚み方向が Z) で、上辺が斜めの壁 (屋根下までの延長部分) を追加する。
+        /// x0〜x1 の範囲、下端 y0 (一定)、上端は x0 で top0、x1 で top1。
+        /// </summary>
+        public void AddSlopedWallTop(float x0, float x1, float y0, float top0, float top1, float t)
+        {
+            if (x1 - x0 < 0.001f || (top0 - y0 < 0.001f && top1 - y0 < 0.001f)) return;
+            top0 = Mathf.Max(top0, y0); top1 = Mathf.Max(top1, y0);
+            float h = t * 0.5f;
+            Vector3 A(float x, float y, float z) => new Vector3(x, y, z);
+            // 表と裏
+            AddQuad(A(x0, y0, h), A(x1, y0, h), A(x1, top1, h), A(x0, top0, h), Vector3.forward);
+            AddQuad(A(x0, y0, -h), A(x1, y0, -h), A(x1, top1, -h), A(x0, top0, -h), Vector3.back);
+            // 上 (斜め)
+            Vector3 topN = Vector3.Cross(A(x1, top1, 0) - A(x0, top0, 0), Vector3.forward);
+            if (topN.y < 0f) topN = -topN;
+            AddQuad(A(x0, top0, -h), A(x1, top1, -h), A(x1, top1, h), A(x0, top0, h), topN);
+            // 両端
+            AddQuad(A(x0, y0, -h), A(x0, y0, h), A(x0, top0, h), A(x0, top0, -h), Vector3.left);
+            AddQuad(A(x1, y0, -h), A(x1, y0, h), A(x1, top1, h), A(x1, top1, -h), Vector3.right);
+        }
+
         static IEnumerable<int> OffsetIndices(List<int> tri, int offset)
         {
             foreach (int t in tri) yield return t + offset;

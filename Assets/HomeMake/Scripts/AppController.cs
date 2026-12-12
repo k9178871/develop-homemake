@@ -32,7 +32,7 @@ namespace HomeMake
         float PlanY => E(curFloor) + 3.2f; // 平面図で線やラベルを描く高さ (壁の上)
 
         // ---- 選択 ----
-        enum Sel { None, Wall, Opening, Room, Furniture }
+        enum Sel { None, Wall, Opening, Room, Furniture, Roof }
         Sel selKind = Sel.None;
         int selId;
         int selIndex;
@@ -80,6 +80,8 @@ namespace HomeMake
 
         // ---- 表示 ----
         bool wallCut;
+        bool roofView;          // 「屋根」を選んでいる (家全体に屋根を載せて表示)
+        bool HasRoofs => project.roofs != null && project.roofs.Count > 0;
         bool panelCollapsed;
         Vector2 panelScroll;
         string toastText;
@@ -200,14 +202,17 @@ namespace HomeMake
             builder.activeFloor = curFloor;
             builder.wallCutHeight = wallCut && rig.mode != ViewMode.Plan ? 1.0f : 0f;
             builder.isPlanView = rig.mode == ViewMode.Plan;
+            if (roofView && !HasRoofs) roofView = false;
+            builder.showRoofs = roofView;
             builder.Rebuild(project);
         }
 
         void SetFloor(int f)
         {
             f = Mathf.Clamp(f, 0, project.levels.Count - 1);
-            if (f == curFloor) return;
+            if (f == curFloor && !roofView) return;
             curFloor = f;
+            roofView = false;
             EndChain();
             roomPts.Clear();
             selKind = Sel.None;
@@ -215,13 +220,19 @@ namespace HomeMake
             Toast(project.levels[f].name + " を表示しています");
         }
 
-        void AddFloorLevel()
+        /// <summary>「屋根」: いちばん上の階まで表示して屋根を載せる。</summary>
+        void SetRoofView()
         {
-            RecordUndo();
-            var lv = project.AddLevel();
-            Changed();
-            SetFloor(project.levels.Count - 1);
-            Toast(lv.name + " を追加しました。「壁」で描き始めましょう", 4f);
+            if (roofView || !HasRoofs) return;
+            roofView = true;
+            curFloor = project.levels.Count - 1;
+            EndChain();
+            roomPts.Clear();
+            selKind = Sel.None;
+            // 屋根の下では描けないので、描くツールは「見る」に戻す
+            if (tool == Tool.Wall || tool == Tool.Room || tool == Tool.Opening || tool == Tool.Background) tool = Tool.View;
+            Rebuild();
+            Toast("屋根を表示しています");
         }
 
         void SaveNow()
@@ -250,6 +261,7 @@ namespace HomeMake
         Wall SelWall => (selKind == Sel.Wall || selKind == Sel.Opening) ? project.FindWall(selId) : null;
         Room SelRoom => selKind == Sel.Room ? project.FindRoom(selId) : null;
         FurnitureItem SelFurniture => selKind == Sel.Furniture ? project.FindFurniture(selId) : null;
+        Roof SelectedRoof => selKind == Sel.Roof ? project.FindRoof(selId) : null;
 
         Opening SelOpening
         {
@@ -279,6 +291,7 @@ namespace HomeMake
                 case Sel.Opening: ok = SelOpening != null; break;
                 case Sel.Room: ok = SelRoom != null; break;
                 case Sel.Furniture: ok = SelFurniture != null; break;
+                case Sel.Roof: ok = SelectedRoof != null; break;
                 default: ok = true; break;
             }
             if (!ok) selKind = Sel.None;
@@ -326,9 +339,9 @@ namespace HomeMake
                 panelRect = new Rect(10, topH + 10, 340, ph);
                 viewRect = new Rect(W - viewW - 10, H - 56, viewW, 46);
             }
-            // 階の切り替え (1F / 2F / ＋)。PC では表示切り替えの左、スマホではその上の右端
+            // 階の切り替え (1F / 2F …)。PC では表示切り替えの左、スマホではその上の右端
             int nLevels = project.levels != null ? Mathf.Max(1, project.levels.Count) : 1;
-            float floorW = (nLevels + 1) * 54f + 8f;
+            float floorW = (nLevels + (HasRoofs ? 1 : 0)) * 54f + 8f;
             floorRect = narrow
                 ? new Rect(W - floorW - 6, viewRect.y - 50, floorW, 46)
                 : new Rect(viewRect.x - floorW - 8, viewRect.y, floorW, 46);
@@ -631,6 +644,8 @@ namespace HomeMake
             if (wr != null) { Select(Sel.Wall, wr.wallId); return; }
             var rr = c.GetComponentInParent<RoomRef>();
             if (rr != null) { Select(Sel.Room, rr.roomId); return; }
+            var rf = c.GetComponentInParent<RoofRef>();
+            if (rf != null) { Select(Sel.Roof, rf.roofId); return; }
             Select(Sel.None, 0);
         }
 
@@ -960,6 +975,10 @@ namespace HomeMake
                     RecordUndo();
                     project.rooms.RemoveAll(r => r.id == selId);
                     break;
+                case Sel.Roof:
+                    RecordUndo();
+                    project.roofs.RemoveAll(r => r.id == selId);
+                    break;
                 case Sel.Opening:
                 {
                     var w = SelWall;
@@ -1000,6 +1019,13 @@ namespace HomeMake
             bgMoveMode = false;
             confirmNew = false;
             if (t != Tool.View && t != Tool.Furniture) selKind = Sel.None;
+            if (roofView && (t == Tool.Wall || t == Tool.Room || t == Tool.Opening || t == Tool.Background))
+            {
+                // 屋根の下では描けないので、いちばん上の階の表示に戻す
+                roofView = false;
+                Rebuild();
+                Toast(project.levels[curFloor].name + " を表示しています");
+            }
             if (t == Tool.Furniture && selKind != Sel.Furniture) selKind = Sel.None;
             if (t == Tool.Wall || t == Tool.Room || t == Tool.Background) SetView(ViewMode.Plan);
             if (t == Tool.Opening && rig.mode == ViewMode.Walk) SetView(ViewMode.Plan);
@@ -1106,6 +1132,15 @@ namespace HomeMake
                     lines.Line(pts, c, width, true);
                     break;
                 }
+                case Sel.Roof:
+                {
+                    var rf = SelectedRoof;
+                    if (rf == null) break;
+                    var pts = new List<Vector3>();
+                    foreach (var p in rf.points) pts.Add(new Vector3(p.x, rf.BottomAt(p) + rf.thickness + 0.03f, p.y));
+                    lines.Line(pts, c, width, true);
+                    break;
+                }
                 case Sel.Furniture:
                 {
                     var f = SelFurniture;
@@ -1189,7 +1224,7 @@ namespace HomeMake
             foreach (var r in project.rooms)
             {
                 if (r.points.Count < 3) continue;
-                if (r.floor != curFloor) continue; // 今の階の部屋だけ名前を出す
+                if (r.floor != curFloor || roofView) continue; // 今の階の部屋だけ名前を出す (屋根表示中は出さない)
                 var c = r.Centroid;
                 float area = r.Area;
                 LabelAt(new Vector3(c.x, plan ? PlanY - 0.2f : E(r.floor) + 0.1f, c.y), $"{r.name}\n{area:0.0}㎡ ({area / 1.62f:0.0}畳)", Ui.tag);
@@ -1280,8 +1315,8 @@ namespace HomeMake
             GUILayout.BeginArea(new Rect(floorRect.x + 4, floorRect.y + 4, floorRect.width - 8, floorRect.height - 8));
             GUILayout.BeginHorizontal();
             for (int i = 0; i < project.levels.Count; i++)
-                if (Ui.Button(project.levels[i].name, i == curFloor, GUILayout.Width(50))) SetFloor(i);
-            if (Ui.Button("＋階", false, GUILayout.Width(50))) AddFloorLevel();
+                if (Ui.Button(project.levels[i].name, i == curFloor && !roofView, GUILayout.Width(50))) SetFloor(i);
+            if (HasRoofs && Ui.Button("屋根", roofView, GUILayout.Width(50))) SetRoofView();
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
         }
@@ -1356,6 +1391,7 @@ namespace HomeMake
                         case Sel.Opening: return SelOpening != null ? OpeningName(SelOpening.Type) : "建具";
                         case Sel.Room: return SelRoom != null ? SelRoom.name : "部屋";
                         case Sel.Furniture: return SelFurniture != null ? (FurnitureCatalog.Get(SelFurniture.type)?.name ?? "家具") : "家具";
+                        case Sel.Roof: return "屋根";
                         default: return "見る・選ぶ";
                     }
             }
@@ -1391,6 +1427,7 @@ namespace HomeMake
                 case Sel.Opening: PanelSelectedOpening(w); return;
                 case Sel.Room: PanelSelectedRoom(w); return;
                 case Sel.Furniture: PanelSelectedFurniture(w); return;
+                case Sel.Roof: PanelSelectedRoof(w); return;
             }
             GUILayout.Label("壁・床・ドア・窓・家具をタップすると、色や大きさを変えられます。", Ui.label);
             Ui.Space();
@@ -1479,6 +1516,19 @@ namespace HomeMake
             if (c.HasValue) { RecordUndo(); r.color = c.Value; Changed(); }
             Ui.Space(4);
             if (Ui.Button("この部屋 (床) を削除")) DeleteSelection();
+        }
+
+        void PanelSelectedRoof(float w)
+        {
+            var r = SelectedRoof;
+            if (r == null) return;
+            GUILayout.Label($"勾配 {r.pitch * 10f:0.#}/10 ・ 低い側の高さ {r.height:0.00} m", Ui.small);
+            GUILayout.Label("色", Ui.small);
+            var c = Ui.Swatches(r.color, w);
+            if (c.HasValue) { RecordUndo(); r.color = c.Value; Changed(); }
+            Ui.Space(4);
+            GUILayout.Label("中を見るときは、下の「1F」「2F」を選ぶと屋根が隠れます。", Ui.small);
+            if (Ui.Button("この屋根を削除")) DeleteSelection();
         }
 
         void PanelSelectedFurniture(float w)
