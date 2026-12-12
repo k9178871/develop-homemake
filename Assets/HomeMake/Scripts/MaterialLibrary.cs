@@ -86,7 +86,8 @@ namespace HomeMake
         static Material litBase, glassBase, spriteBase;
         static readonly Dictionary<string, Material> litCache = new Dictionary<string, Material>();
         static readonly Dictionary<SurfacePattern, Texture2D> textures = new Dictionary<SurfacePattern, Texture2D>();
-        static readonly Dictionary<int, Material> lineCache = new Dictionary<int, Material>();
+        static readonly Dictionary<Texture, Material> lineCache = new Dictionary<Texture, Material>();
+        static Material plainSprite;
 
         static Material LoadBase(string resource, string shaderName)
         {
@@ -143,11 +144,14 @@ namespace HomeMake
         /// <summary>頂点カラーで色を付ける線・半透明表示用マテリアル。</summary>
         public static Material Sprite(Texture tex = null)
         {
-            int key = tex == null ? 0 : tex.GetInstanceID();
-            if (lineCache.TryGetValue(key, out var m) && m != null) return m;
-            m = new Material(SpriteBase);
-            if (tex != null) m.mainTexture = tex;
-            lineCache[key] = m;
+            if (tex == null)
+            {
+                if (plainSprite == null) plainSprite = new Material(SpriteBase);
+                return plainSprite;
+            }
+            if (lineCache.TryGetValue(tex, out var m) && m != null) return m;
+            m = new Material(SpriteBase) { mainTexture = tex };
+            lineCache[tex] = m;
             return m;
         }
 
