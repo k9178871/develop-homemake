@@ -358,7 +358,8 @@ namespace HomeMake
                 roof.AddQuad(a, b, cc, d, up);
                 roof.AddQuad(a, b, cc, d, -up);
             }
-            if (!tintedGlass.TryGetValue(c.roofColor, out var roofMat))
+            // Play を止めると素材は破棄される (static の辞書には残る) ので、破棄済みなら作り直す
+            if (!tintedGlass.TryGetValue(c.roofColor, out var roofMat) || roofMat == null)
                 tintedGlass[c.roofColor] = roofMat = new Material(MaterialLibrary.Glass) { color = c.roofColor };
             AddPart(root.transform, "Roof", roof, roofMat);
         }
