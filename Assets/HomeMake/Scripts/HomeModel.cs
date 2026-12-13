@@ -22,6 +22,9 @@ namespace HomeMake
         public float width = 0.8f;
         public float height = 2.0f;
         public float sill;        // 床から開口部下端までの高さ (m)
+        public bool flip;         // ドア: 壁の反対側の面に開く
+        public bool hingeEnd;     // ドア: 吊り元 (蝶番) を壁の終点側にする
+        public bool glass;       // ドア: 扉を半透明 (くもりガラス) にする
 
         public OpeningType Type => (OpeningType)type;
 

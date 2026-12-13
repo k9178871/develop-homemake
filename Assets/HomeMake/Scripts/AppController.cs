@@ -1599,6 +1599,13 @@ namespace HomeMake
             if (Ui.Stepper("高さ", ref height, 0.05f, 0.2f, wall.height)) { RecordUndo(); o.height = height; Changed(); }
             if (Ui.Stepper("床からの高さ", ref sill, 0.05f, 0f, Mathf.Max(0f, wall.height - 0.2f))) { RecordUndo(); o.sill = sill; Changed(); }
             if (Ui.Stepper("位置", ref off, 0.05f, o.width * 0.5f, Mathf.Max(o.width * 0.5f, len - o.width * 0.5f))) { RecordUndo(); o.offset = off; Changed(); }
+            if (o.Type == OpeningType.Door)
+            {
+                Ui.Space(4);
+                if (Ui.Button("開く向きを反対にする")) { RecordUndo(); o.flip = !o.flip; Changed(); }
+                if (Ui.Button("蝶番を反対側にする")) { RecordUndo(); o.hingeEnd = !o.hingeEnd; Changed(); }
+                if (Ui.Button(o.glass ? "扉: 半透明 → ふつうの扉にする" : "扉: ふつう → 半透明にする")) { RecordUndo(); o.glass = !o.glass; Changed(); }
+            }
             Ui.Space(4);
             if (Ui.Button("削除")) DeleteSelection();
         }

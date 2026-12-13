@@ -292,6 +292,29 @@ namespace HomeMake
                 f.Box(new Vector3(0, 0.275f, 0), new Vector3(0.8f, 0.55f, 1.4f), f.main, 0.6f);
                 f.Box(new Vector3(0, 0.5f, 0.02f), new Vector3(0.62f, 0.1f, 1.2f), new Color(0.65f, 0.8f, 0.9f), 0.9f);
             });
+            // システムバス 1.0 坪 (1616) 用のスクエア型浴槽 (ピュアホワイト)。
+            // 奥 (-Z) の壁に沿って置く。カラーコーディネート「エクリュ」のベージュのアクセントパネル、
+            // 木目調のカウンター、水栓とシャワーのスライドバーも付ける。
+            Add("bathtub_square", "浴槽 (スクエア型・1.0坪 エクリュ)", Categories[3], 1.6f, 2.2f, 0.81f, white, f =>
+            {
+                Color ecruPanel = new Color(0.89f, 0.83f, 0.71f);
+                Color ecruWood = new Color(0.80f, 0.67f, 0.49f);
+                Color water = new Color(0.62f, 0.80f, 0.90f);
+                // 浴槽の縁 (前のエプロン・奥・左右)。中は四角い湯船
+                f.Box(new Vector3(0, 0.275f, 0.365f), new Vector3(1.6f, 0.55f, 0.07f), f.main, 0.6f);
+                f.Box(new Vector3(0, 0.275f, -0.34f), new Vector3(1.6f, 0.55f, 0.12f), f.main, 0.6f);
+                f.Box(new Vector3(-0.74f, 0.275f, 0.025f), new Vector3(0.12f, 0.55f, 0.61f), f.main, 0.6f);
+                f.Box(new Vector3(0.74f, 0.275f, 0.025f), new Vector3(0.12f, 0.55f, 0.61f), f.main, 0.6f);
+                f.Box(new Vector3(0, 0.06f, 0.025f), new Vector3(1.36f, 0.12f, 0.61f), f.main, 0.6f);   // 湯船の底
+                f.Box(new Vector3(0, 0.42f, 0.025f), new Vector3(1.36f, 0.02f, 0.61f), water, 0.9f);    // お湯
+                // エクリュのアクセントパネル (浴槽の奥の壁) と木目調カウンター
+                f.Box(new Vector3(0, 1.1f, -0.405f), new Vector3(1.6f, 2.2f, 0.01f), ecruPanel, 0.3f);
+                f.Box(new Vector3(0, 0.78f, -0.355f), new Vector3(1.6f, 0.03f, 0.09f), ecruWood, 0.3f);
+                // 水栓とシャワー (右端の奥)
+                f.Box(new Vector3(0.5f, 0.68f, -0.37f), new Vector3(0.22f, 0.06f, 0.06f), FurnitureBuilder.Metal, 0.8f);
+                f.Box(new Vector3(0.72f, 1.3f, -0.385f), new Vector3(0.025f, 0.9f, 0.025f), FurnitureBuilder.Metal, 0.8f);
+                f.Box(new Vector3(0.72f, 1.62f, -0.34f), new Vector3(0.09f, 0.03f, 0.09f), FurnitureBuilder.Metal, 0.8f);
+            });
             Add("toilet", "トイレ", Categories[3], 0.42f, 0.8f, 0.7f, white, f =>
             {
                 f.Box(new Vector3(0, 0.6f, -0.27f), new Vector3(0.42f, 0.4f, 0.16f), f.main, 0.6f);

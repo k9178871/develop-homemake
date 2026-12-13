@@ -302,6 +302,7 @@ namespace HomeMake
 
         const int CarportArcSegments = 16;
         static readonly Dictionary<Color, Material> tintedGlass = new Dictionary<Color, Material>();
+        static readonly Color FrostedGlassColor = new Color(0.88f, 0.9f, 0.92f, 0.5f);   // 浴室ドアなどのくもりガラス
 
         void BuildCarport(Carport c)
         {
@@ -421,14 +422,38 @@ namespace HomeMake
                     mbFrame.AddBox(new Vector3(e - f * 0.5f, cy, 0), new Vector3(f, height, t + 0.01f));
                     mbFrame.AddBox(new Vector3(cx, top - f * 0.5f, 0), new Vector3(width, f, t + 0.01f));
                     float leaf = width - f * 2f;
+                    float side = o.flip ? -1f : 1f;   // 開く面 (+z 側 / -z 側)
+                    float hx = o.hingeEnd ? -1f : 1f; // 吊り元 (蝶番): 始点側 / 終点側
+                    float lh = height - f;
                     var panel = new GameObject("Leaf");
                     panel.transform.SetParent(go.transform, false);
-                    panel.transform.localPosition = new Vector3(s + f, sill, t * 0.5f);
-                    panel.transform.localRotation = Quaternion.Euler(0, -25f, 0);
+                    panel.transform.localPosition = new Vector3(o.hingeEnd ? e - f : s + f, sill, side * t * 0.5f);
+                    panel.transform.localRotation = Quaternion.Euler(0, -25f * side * hx, 0);
                     var mbLeaf = new MeshBuilder();
-                    mbLeaf.AddBox(new Vector3(leaf * 0.5f, (height - f) * 0.5f, 0.02f), new Vector3(leaf, height - f, 0.035f));
-                    mbLeaf.AddBox(new Vector3(leaf - 0.08f, 1.0f, 0.06f), new Vector3(0.12f, 0.02f, 0.03f)); // 取っ手
-                    AddMesh(panel, mbLeaf, MaterialLibrary.Lit(doorColor, SurfacePattern.Panel, 0.3f));
+                    if (o.glass)
+                    {
+                        // アルミの框 + くもりガラス
+                        float fw = 0.05f;
+                        mbLeaf.AddBox(new Vector3(hx * (fw * 0.5f), lh * 0.5f, side * 0.02f), new Vector3(fw, lh, 0.035f));
+                        mbLeaf.AddBox(new Vector3(hx * (leaf - fw * 0.5f), lh * 0.5f, side * 0.02f), new Vector3(fw, lh, 0.035f));
+                        mbLeaf.AddBox(new Vector3(hx * (leaf * 0.5f), fw * 0.5f, side * 0.02f), new Vector3(leaf, fw, 0.035f));
+                        mbLeaf.AddBox(new Vector3(hx * (leaf * 0.5f), lh - fw * 0.5f, side * 0.02f), new Vector3(leaf, fw, 0.035f));
+                        mbLeaf.AddBox(new Vector3(hx * (leaf - 0.08f), 1.0f, side * 0.06f), new Vector3(0.12f, 0.02f, 0.03f)); // 取っ手
+                        AddMesh(panel, mbLeaf, MaterialLibrary.Lit(new Color(0.85f, 0.86f, 0.87f), SurfacePattern.Plain, 0.6f));
+                        var pane = new GameObject("Glass");
+                        pane.transform.SetParent(panel.transform, false);
+                        var mbPane = new MeshBuilder();
+                        mbPane.AddBox(new Vector3(hx * (leaf * 0.5f), lh * 0.5f, side * 0.02f), new Vector3(leaf - fw * 2f, lh - fw * 2f, 0.01f));
+                        if (!tintedGlass.TryGetValue(FrostedGlassColor, out var paneMat) || paneMat == null)
+                            tintedGlass[FrostedGlassColor] = paneMat = new Material(MaterialLibrary.Glass) { color = FrostedGlassColor };
+                        AddMesh(pane, mbPane, paneMat, false);
+                    }
+                    else
+                    {
+                        mbLeaf.AddBox(new Vector3(hx * (leaf * 0.5f), lh * 0.5f, side * 0.02f), new Vector3(leaf, lh, 0.035f));
+                        mbLeaf.AddBox(new Vector3(hx * (leaf - 0.08f), 1.0f, side * 0.06f), new Vector3(0.12f, 0.02f, 0.03f)); // 取っ手
+                        AddMesh(panel, mbLeaf, MaterialLibrary.Lit(doorColor, SurfacePattern.Panel, 0.3f));
+                    }
                     break;
                 }
                 case OpeningType.SlidingDoor:
