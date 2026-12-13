@@ -12,6 +12,15 @@ namespace HomeMake
         SlidingDoor = 1, // 引き戸
         Window = 2,      // 腰窓
         TallWindow = 3,  // 掃き出し窓
+        FoldingDoor = 4, // 折れ戸
+    }
+
+    /// <summary>引き戸の種類 (一条工務店の上吊り引き戸。床にレールはない)</summary>
+    public enum SlideStyle
+    {
+        Inset = 0,        // インセット: 扉が寄る部分の壁を片面だけ薄くし (約 6.5cm)、そのへこみに扉が収まる
+        Outset = 1,       // アウトセット: 壁の厚みはそのまま、壁の面に付けた箱型レールから扉を吊って壁に沿って動かす
+        SlitSlider = 2,   // スリットスライダー: アウトセットの 2 枚引き分け、スリット (ガラス) 入りの扉
     }
 
     [Serializable]
@@ -22,7 +31,9 @@ namespace HomeMake
         public float width = 0.8f;
         public float height = 2.0f;
         public float sill;        // 床から開口部下端までの高さ (m)
-        public bool flip;         // ドア: 壁の反対側の面に開く
+        public bool flip;         // ドア: 壁の反対側の面に開く / 引き戸: 扉が壁の反対側の面にある
+        public int slideStyle;    // 引き戸の種類 (SlideStyle)
+        public bool slideToEnd;   // 引き戸: 開けたとき扉が壁の終点側に寄る (false なら始点側)
         public bool hingeEnd;     // ドア: 吊り元 (蝶番) を壁の終点側にする
         public bool glass;       // ドア: 扉を半透明 (くもりガラス) にする
 
@@ -41,7 +52,8 @@ namespace HomeMake
         public float thickness = 0.12f;
         public float height = 2.4f;
         public Color color = new Color(0.95f, 0.94f, 0.91f);
-        public int pattern;
+        public int pattern;       // 室内側の仕上げ
+        public string exterior = "";   // 外側の仕上げ (ExteriorFinishes の id)。空なら家全体の外壁 (HomeProject.exteriorFinish)
         public List<Opening> openings = new List<Opening>();
 
         public float Length => Vector2.Distance(a, b);
@@ -57,6 +69,7 @@ namespace HomeMake
         public List<Vector2> points = new List<Vector2>();
         public Color color = new Color(0.78f, 0.62f, 0.45f);
         public int pattern = (int)SurfacePattern.Wood;
+        public string finish = "";    // タイル仕上げ (ExteriorFinishes の id、玄関土間など)。空なら color と pattern
 
         public float Area
         {
@@ -108,6 +121,7 @@ namespace HomeMake
         public Vector2 pos;
         public float rotation;   // Y 軸回転 (度)
         public Color color;
+        public Vector3 size;     // 大きさ (幅・高さ・奥行)。0 なら家具の種類の標準の大きさ (大きさを変えられる家具だけ使う)
     }
 
     [Serializable]
@@ -138,6 +152,7 @@ namespace HomeMake
         public float thickness = 0.2f;
         public Color color = new Color(0.27f, 0.29f, 0.32f);
         public int pattern;
+        public bool solar;                // 屋根一体型の太陽光パネル (屋根の上面がすべてパネル)
 
         public float BottomAt(Vector2 p) => height + Vector2.Dot(p - origin, slopeDir.normalized) * pitch;
         public Vector2 Gradient => slopeDir.normalized * pitch;
@@ -153,6 +168,7 @@ namespace HomeMake
         public Color color = new Color(0.74f, 0.67f, 0.55f);
         public int pattern;
         public float height;                 // 0 なら地面に敷くだけ。ポーチや段は上面の高さ (m)
+        public string finish = "";           // タイル仕上げ (ExteriorFinishes の id、ポーチなど)。空なら color と pattern
 
         public float Area => Mathf.Abs(Triangulator.SignedArea(points));
     }
@@ -221,6 +237,7 @@ namespace HomeMake
         public List<Fence> fences = new List<Fence>();
         public List<Carport> carports = new List<Carport>();
         public BackgroundInfo background = new BackgroundInfo();
+        public string exteriorFinish = ExteriorFinishes.DefaultId;   // 家全体の外壁
 
         public int NewId() => nextId++;
 
@@ -238,6 +255,8 @@ namespace HomeMake
             if (ground == null) ground = new List<GroundArea>();
             if (fences == null) fences = new List<Fence>();
             if (carports == null) carports = new List<Carport>();
+            if (ExteriorFinishes.Get(exteriorFinish) == null) exteriorFinish = ExteriorFinishes.DefaultId;
+            foreach (var w in walls) if (w.exterior == null) w.exterior = "";
         }
 
         public float Elevation(int floor)

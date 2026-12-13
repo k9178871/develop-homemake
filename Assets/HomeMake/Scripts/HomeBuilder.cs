@@ -121,7 +121,9 @@ namespace HomeMake
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
             var pat = (SurfacePattern)r.pattern;
-            mr.sharedMaterial = MaterialLibrary.Lit(r.color, pat, pat == SurfacePattern.Wood || pat == SurfacePattern.Stone ? 0.35f : 0.1f);
+            var fin = ExteriorFinishes.Get(r.finish);
+            mr.sharedMaterial = fin != null ? ExteriorFinishes.Material(fin)
+                : MaterialLibrary.Lit(r.color, pat, pat == SurfacePattern.Wood || pat == SurfacePattern.Stone ? 0.35f : 0.1f);
             go.AddComponent<MeshCollider>().sharedMesh = mesh;
             go.AddComponent<RoomRef>().roomId = r.id;
         }
@@ -166,31 +168,90 @@ namespace HomeMake
             }
             ops.Sort((x, y) => x.s.CompareTo(y.s));
 
+            // インセット引き戸: 開けた扉が収まる部分の壁を片面だけ薄くする (へこみ)
+            var recesses = new List<(float x0, float x1, float top, float side)>();
+            foreach (var op in ops)
+            {
+                if (op.o.Type != OpeningType.SlidingDoor || (SlideStyle)op.o.slideStyle != SlideStyle.Inset) continue;
+                float leafW = op.e - op.s + SlideOverlap * 2f;
+                float r0 = op.o.slideToEnd ? op.e : op.s - leafW, r1 = op.o.slideToEnd ? op.e + leafW : op.s;
+                float top = Mathf.Clamp(op.o.sill + op.o.height, 0f, w.height) + 0.02f;
+                recesses.Add((Mathf.Max(r0, -ext), Mathf.Min(r1, len + ext), top, op.o.flip ? -1f : 1f));
+            }
+
             var mb = new MeshBuilder();
+            var segs = new List<Vector4>();   // 外壁タイル用に、壁の区間 (x0, x1, y0, y1) を覚えておく
+            void Seg(float x0, float x1, float y0, float y1)
+            {
+                if (x1 - x0 < 0.001f || y1 - y0 < 0.001f) return;
+                foreach (var r in recesses)
+                {
+                    if (r.x1 <= x0 || r.x0 >= x1 || r.top <= y0) continue;
+                    // へこみの部分を切り分ける: 左右はそのまま、真ん中は下 (扉の高さまで) を薄く、上はそのまま
+                    float m0 = Mathf.Max(x0, r.x0), m1 = Mathf.Min(x1, r.x1), yt = Mathf.Min(y1, r.top);
+                    Seg(x0, m0, y0, y1);
+                    Seg(m1, x1, y0, y1);
+                    float thin = Mathf.Max(0.02f, t - InsetRecess);
+                    if (m1 - m0 > 0.001f && yt - y0 > 0.001f)
+                        mb.AddBox(new Vector3((m0 + m1) * 0.5f, (y0 + yt) * 0.5f, -r.side * (t - thin) * 0.5f), new Vector3(m1 - m0, yt - y0, thin));
+                    Seg(m0, m1, yt, y1);
+                    return;
+                }
+                Segment(mb, x0, x1, y0, y1, t);
+                segs.Add(new Vector4(x0, x1, y0, y1));
+            }
             float cursor = -ext;
             foreach (var op in ops)
             {
                 float s = Mathf.Max(op.s, cursor);
-                if (s - cursor > 0.001f) Segment(mb, cursor, s, 0f, H, t);
+                if (s - cursor > 0.001f) Seg(cursor, s, 0f, H);
                 float e = Mathf.Max(op.e, s);
                 float sill = Mathf.Clamp(op.o.sill, 0f, w.height);
                 float top = Mathf.Clamp(op.o.sill + op.o.height, sill, w.height);
-                if (sill > 0.001f) Segment(mb, s, e, 0f, Mathf.Min(sill, H), t);
-                if (H - top > 0.001f) Segment(mb, s, e, top, H, t);
+                if (sill > 0.001f) Seg(s, e, 0f, Mathf.Min(sill, H));
+                if (H - top > 0.001f) Seg(s, e, top, H);
                 BuildOpening(go.transform, w, op.o, op.idx, s, e, sill, Mathf.Min(top, H));
                 cursor = Mathf.Max(cursor, e);
             }
-            if (len + ext - cursor > 0.001f) Segment(mb, cursor, len + ext, 0f, H, t);
+            if (len + ext - cursor > 0.001f) Seg(cursor, len + ext, 0f, H);
 
             // 屋根の下にある (天井まである) 壁は、屋根の下面まで伸ばして隙間をなくす
             var roof = RoofAbove(w);
+            bool sloped = false;
+            float slopeTop0 = 0f, slopeTop1 = 0f;
             if (roof != null && Mathf.Approximately(H, w.height))
             {
                 float elev = Elev(w.floor);
                 Vector2 d = w.Dir;
-                float top0 = roof.BottomAt(w.a + d * -ext) - elev;
-                float top1 = roof.BottomAt(w.a + d * (len + ext)) - elev;
-                mb.AddSlopedWallTop(-ext, len + ext, H, top0, top1, t);
+                slopeTop0 = roof.BottomAt(w.a + d * -ext) - elev;
+                slopeTop1 = roof.BottomAt(w.a + d * (len + ext)) - elev;
+                mb.AddSlopedWallTop(-ext, len + ext, H, slopeTop0, slopeTop1, t);
+                sloped = true;
+            }
+
+            // 外に面する側にはタイル (外壁) を貼る
+            ExteriorSides(current, w, out bool outPlus, out bool outMinus);
+            var finish = ExteriorFinishes.Get(string.IsNullOrEmpty(w.exterior) ? current?.exteriorFinish : w.exterior)
+                         ?? ExteriorFinishes.Get(ExteriorFinishes.DefaultId);
+            if ((outPlus || outMinus) && finish != null && segs.Count > 0)
+            {
+                var sk = new MeshBuilder();
+                // 2 階以上は、下の階との間 (床の厚みの部分) もタイルで覆う
+                float below = w.floor > 0 ? HomeProject.SlabThickness - FloorTop : 0f;
+                foreach (var sg in segs)
+                {
+                    // 両端は外壁の角が欠けないよう、タイルの厚み分だけ延ばす
+                    float x0 = sg.x <= -ext + 0.001f ? sg.x - SkinThickness : sg.x;
+                    float x1 = sg.y >= len + ext - 0.001f ? sg.y + SkinThickness : sg.y;
+                    float y0 = sg.z <= 0.001f ? sg.z - below : sg.z;
+                    Segment(sk, x0, x1, y0, sg.w, SkinThickness);
+                }
+                if (sloped) sk.AddSlopedWallTop(-ext - SkinThickness, len + ext + SkinThickness, H, slopeTop0, slopeTop1, SkinThickness);
+                var skinMesh = sk.ToMesh("Exterior_" + w.id);
+                var mat = ExteriorFinishes.Material(finish);
+                float z = t * 0.5f + SkinThickness * 0.5f;
+                if (outPlus) AddSkin(go.transform, skinMesh, z, mat);
+                if (outMinus) AddSkin(go.transform, skinMesh, -z, mat);
             }
 
             // 1F が地面より高いときは、外壁 (厚い壁) の下に基礎 (コンクリート) を見せる
@@ -206,6 +267,49 @@ namespace HomeMake
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = MaterialLibrary.Lit(w.color, (SurfacePattern)w.pattern, 0.1f);
             go.AddComponent<MeshCollider>().sharedMesh = mesh;
+        }
+
+        const float SkinThickness = 0.008f;   // 外壁タイルの厚み
+
+        static void AddSkin(Transform wall, Mesh mesh, float z, Material mat)
+        {
+            var go = new GameObject("ExteriorTile");
+            go.transform.SetParent(wall, false);
+            go.transform.localPosition = new Vector3(0f, 0f, z);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+        }
+
+        static bool IsOutdoorRoom(Room r) => r.name != null && r.name.Contains("バルコニー");
+
+        // 点がどこにあるか: 0 = 部屋の外, 1 = 室内, 2 = バルコニー
+        static int PlaceAt(HomeProject p, int floor, Vector2 pt)
+        {
+            int result = 0;
+            foreach (var r in p.rooms)
+            {
+                if (r.floor != floor || r.points.Count < 3 || !Triangulator.Contains(r.points, pt)) continue;
+                if (!IsOutdoorRoom(r)) return 1;
+                result = 2;
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// 壁のどちらの面が外に面しているか (外壁タイルを貼る面)。plus は壁のローカル +z 側 (a→b の左側)。
+        /// 外壁 (厚さ 0.14m 以上) の部屋の外側の面と、バルコニーの手すり壁・バルコニーに面した面が対象。
+        /// </summary>
+        public static void ExteriorSides(HomeProject p, Wall w, out bool plus, out bool minus)
+        {
+            plus = minus = false;
+            if (p == null || w.Length < 0.01f) return;
+            Vector2 d = w.Dir, n = new Vector2(-d.y, d.x);
+            Vector2 mid = (w.a + w.b) * 0.5f;
+            float off = w.thickness * 0.5f + 0.15f;
+            int sp = PlaceAt(p, w.floor, mid + n * off), sm = PlaceAt(p, w.floor, mid - n * off);
+            if (w.thickness < 0.14f && sp != 2 && sm != 2) return;
+            plus = sp != 1;
+            minus = sm != 1;
         }
 
         /// <summary>この壁の真上にある (表示中の) 屋根。低い壁 (手すりなど) は対象外。</summary>
@@ -234,7 +338,8 @@ namespace HomeMake
             var mesh = mb.ToMesh("Ground_" + g.id);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = MaterialLibrary.Lit(g.color, (SurfacePattern)g.pattern, 0.05f);
+            var fin = ExteriorFinishes.Get(g.finish);
+            mr.sharedMaterial = fin != null ? ExteriorFinishes.Material(fin) : MaterialLibrary.Lit(g.color, (SurfacePattern)g.pattern, 0.05f);
             go.AddComponent<MeshCollider>().sharedMesh = mesh;
             go.AddComponent<GroundRef>().groundId = g.id;
         }
@@ -386,7 +491,7 @@ namespace HomeMake
             go.transform.SetParent(roofsRoot, false);
             var mesh = mb.ToMesh("Roof_" + r.id);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>().sharedMaterial = MaterialLibrary.Lit(r.color, (SurfacePattern)r.pattern, 0.25f);
+            go.AddComponent<MeshRenderer>().sharedMaterial = r.solar ? ExteriorFinishes.SolarRoofMaterial() : MaterialLibrary.Lit(r.color, (SurfacePattern)r.pattern, 0.25f);
             go.AddComponent<MeshCollider>().sharedMesh = mesh;
             go.AddComponent<RoofRef>().roofId = r.id;
         }
@@ -457,16 +562,36 @@ namespace HomeMake
                     break;
                 }
                 case OpeningType.SlidingDoor:
+                    BuildSlidingDoor(go.transform, mbFrame, o, s, e, sill, top, t);
+                    break;
+                case OpeningType.FoldingDoor:
                 {
+                    // 折れ戸: 2 枚の扉が真ん中で折れて、吊り元の側に寄る。少し開いた形 (V 字) で作る
+                    mbFrame.AddBox(new Vector3(s + f * 0.5f, cy, 0), new Vector3(f, height, t + 0.01f));
+                    mbFrame.AddBox(new Vector3(e - f * 0.5f, cy, 0), new Vector3(f, height, t + 0.01f));
                     mbFrame.AddBox(new Vector3(cx, top - f * 0.5f, 0), new Vector3(width, f, t + 0.01f));
-                    mbFrame.AddBox(new Vector3(cx, sill + 0.005f, 0), new Vector3(width, 0.01f, t + 0.01f));
-                    float half = width * 0.5f + 0.02f;
-                    var mbLeaf = new MeshBuilder();
-                    mbLeaf.AddBox(new Vector3(s + half * 0.5f, cy, -0.02f), new Vector3(half, height - f, 0.03f));
-                    mbLeaf.AddBox(new Vector3(e - half * 0.5f, cy, 0.02f), new Vector3(half, height - f, 0.03f));
-                    var leaf = new GameObject("Leaf");
-                    leaf.transform.SetParent(go.transform, false);
-                    AddMesh(leaf, mbLeaf, MaterialLibrary.Lit(doorColor * 1.15f, SurfacePattern.Panel, 0.3f));
+                    float side = o.flip ? -1f : 1f;   // 折れて出てくる面
+                    float hx = o.hingeEnd ? -1f : 1f; // 吊り元: 始点側 / 終点側
+                    float half = (width - f * 2f) * 0.5f, lh = height - f;
+                    float ang = 35f * Mathf.Deg2Rad;
+                    // 1 枚目: 吊り元から斜めに出る。2 枚目: その先から戻る (先端は枠のレールの上)
+                    Vector3 p0 = new Vector3(o.hingeEnd ? e - f : s + f, 0, side * t * 0.25f);
+                    Vector3 p1 = p0 + new Vector3(hx * half * Mathf.Cos(ang), 0, side * half * Mathf.Sin(ang));
+                    Vector3 p2 = p1 + new Vector3(hx * half * Mathf.Cos(ang), 0, -side * half * Mathf.Sin(ang));
+                    var leafMat = MaterialLibrary.Lit(doorColor, SurfacePattern.Panel, 0.3f);
+                    for (int i = 0; i < 2; i++)
+                    {
+                        Vector3 a0 = i == 0 ? p0 : p1, a1 = i == 0 ? p1 : p2;
+                        var leafGo = new GameObject("FoldLeaf");
+                        leafGo.transform.SetParent(go.transform, false);
+                        leafGo.transform.localPosition = (a0 + a1) * 0.5f + new Vector3(0, sill, 0);
+                        Vector3 d = a1 - a0;
+                        leafGo.transform.localRotation = Quaternion.LookRotation(new Vector3(-d.z, 0, d.x).normalized, Vector3.up);
+                        var mbL = new MeshBuilder();
+                        mbL.AddBox(new Vector3(0, lh * 0.5f, 0), new Vector3(half - 0.004f, lh, 0.03f));
+                        if (i == 1) mbL.AddBox(new Vector3(0, 1.0f, 0.025f), new Vector3(0.02f, 0.14f, 0.02f));   // 取っ手
+                        AddMesh(leafGo, mbL, leafMat);
+                    }
                     break;
                 }
                 default:
@@ -493,6 +618,130 @@ namespace HomeMake
             col.size = new Vector3(width, height, t + 0.04f);
         }
 
+        // ---------------- 引き戸 ----------------
+
+        const float SlideOverlap = 0.015f;   // 扉が開口部の両端に掛かる幅
+        const float InsetRecess = 0.05f;     // インセット: 壁を片面だけ薄くする深さ (壁 11.5cm → 約 6.5cm)
+        const float SlideOpen = 0.4f;        // 図で分かりやすいよう、扉を少し開けた状態で見せる (0 = 閉, 1 = 全開)
+        static readonly Color SlideLeafColor = new Color(0.93f, 0.91f, 0.87f);   // 室内ドアの扉 (明るい木目調)
+        static readonly Color SlitLeafColor = new Color(0.86f, 0.74f, 0.55f);    // スリットスライダーの扉 (ナチュラル)
+        static readonly Color RailColor = new Color(0.9f, 0.89f, 0.86f);
+        static readonly Color HandleColor = new Color(0.25f, 0.25f, 0.26f);
+
+        /// <summary>
+        /// 一条工務店の上吊り引き戸を作る (床にレールなし)。
+        /// インセットは壁のへこみに扉が収まり、アウトセットとスリットスライダーは壁の面に付けた箱型レールから扉を吊る。
+        /// 扉は少し開けた位置に置く。
+        /// </summary>
+        void BuildSlidingDoor(Transform parent, MeshBuilder mbFrame, Opening o, float s, float e, float sill, float top, float t)
+        {
+            var style = (SlideStyle)o.slideStyle;
+            float side = o.flip ? -1f : 1f;
+            float width = e - s, f = 0.025f;
+            bool outset = style != SlideStyle.Inset;
+
+            // 枠: 開口部の両脇と上 (インセットは扉が寄る側の枠を壁のへこみの分だけ細くする)
+            mbFrame.AddBox(new Vector3((s + e) * 0.5f, top - f * 0.5f, 0), new Vector3(width, f, t + 0.01f));
+            for (int k = 0; k < 2; k++)
+            {
+                float x = k == 0 ? s + f * 0.5f : e - f * 0.5f;
+                bool stackSide = style == SlideStyle.Inset && (k == 1) == o.slideToEnd;
+                if (stackSide)
+                {
+                    float thin = Mathf.Max(0.02f, t - InsetRecess);
+                    mbFrame.AddBox(new Vector3(x, (sill + top) * 0.5f, -side * (t - thin) * 0.5f), new Vector3(f, top - sill, thin + 0.01f));
+                }
+                else mbFrame.AddBox(new Vector3(x, (sill + top) * 0.5f, 0), new Vector3(f, top - sill, t + 0.01f));
+            }
+
+            float leafT = outset ? 0.035f : 0.03f;
+            float z = outset ? side * (t * 0.5f + 0.006f + leafT * 0.5f) : side * (t * 0.5f - InsetRecess * 0.5f);
+            float y0 = sill + 0.008f, y1 = outset ? top + 0.03f : top - 0.004f;
+            var leafMat = MaterialLibrary.Lit(style == SlideStyle.SlitSlider ? SlitLeafColor : SlideLeafColor, SurfacePattern.Panel, 0.3f);
+            var handleMat = MaterialLibrary.Lit(HandleColor, SurfacePattern.Plain, 0.6f);
+
+            float railX0 = s, railX1 = e;
+            if (style == SlideStyle.SlitSlider)
+            {
+                // 2 枚の扉が左右に分かれて開く (引き分け)
+                float lw = width * 0.5f + SlideOverlap;
+                for (int k = 0; k < 2; k++)
+                {
+                    float dir = k == 0 ? -1f : 1f;
+                    float closed = (s + e) * 0.5f + dir * lw * 0.5f;
+                    float cxL = closed + dir * lw * SlideOpen * 1.5f;
+                    BuildSlitLeaf(parent, cxL, lw, y0, y1, z, leafT, leafMat);
+                    railX0 = Mathf.Min(railX0, cxL - lw * 0.5f);
+                    railX1 = Mathf.Max(railX1, cxL + lw * 0.5f);
+                }
+                railX0 = Mathf.Min(railX0, s - lw); railX1 = Mathf.Max(railX1, e + lw);
+            }
+            else
+            {
+                float lw = width + SlideOverlap * 2f;
+                float closed = (s + e) * 0.5f;
+                float open = o.slideToEnd ? e + lw * 0.5f : s - lw * 0.5f;
+                float cxL = Mathf.Lerp(closed, open, SlideOpen);
+                var leaf = new GameObject("Leaf");
+                leaf.transform.SetParent(parent, false);
+                var mbLeaf = new MeshBuilder();
+                mbLeaf.AddBox(new Vector3(cxL, (y0 + y1) * 0.5f, z), new Vector3(lw, y1 - y0, leafT));
+                AddMesh(leaf, mbLeaf, leafMat);
+                // 取っ手 (縦長の引手): 扉が閉まる側の端の近く、両面
+                float hx = o.slideToEnd ? cxL - lw * 0.5f + 0.06f : cxL + lw * 0.5f - 0.06f;
+                var mbH = new MeshBuilder();
+                mbH.AddBox(new Vector3(hx, sill + 0.95f, z), new Vector3(0.025f, 0.22f, leafT + 0.016f));
+                var handle = new GameObject("Handle");
+                handle.transform.SetParent(parent, false);
+                AddMesh(handle, mbH, handleMat);
+                if (outset)
+                {
+                    float o0 = o.slideToEnd ? e : s - lw, o1 = o.slideToEnd ? e + lw : s;
+                    railX0 = Mathf.Min(s, o0); railX1 = Mathf.Max(e, o1);
+                }
+            }
+
+            if (outset)
+            {
+                // 壁の面に付けた箱型のレール (扉が動く範囲の上)
+                var mbRail = new MeshBuilder();
+                mbRail.AddBox(new Vector3((railX0 + railX1) * 0.5f, y1 + 0.035f, side * (t * 0.5f + 0.03f)), new Vector3(railX1 - railX0 + 0.04f, 0.07f, 0.06f));
+                var rail = new GameObject("Rail");
+                rail.transform.SetParent(parent, false);
+                AddMesh(rail, mbRail, MaterialLibrary.Lit(RailColor, SurfacePattern.Plain, 0.3f));
+            }
+        }
+
+        /// <summary>スリットスライダーの扉 1 枚: 木の扉に横長のスリット (ガラス) が何本か入る。</summary>
+        void BuildSlitLeaf(Transform parent, float cx, float lw, float y0, float y1, float z, float leafT, Material leafMat)
+        {
+            var mb = new MeshBuilder();
+            var mbGlass = new MeshBuilder();
+            float stile = 0.09f;                         // 左右の框
+            float h = y1 - y0;
+            // スリットの位置 (下から): 扉の高さの 45%〜85% に 4 本
+            float slitH = 0.035f;
+            var slits = new List<float>();
+            for (int i = 0; i < 4; i++) slits.Add(y0 + h * (0.45f + i * 0.13f));
+            float cursor = y0;
+            foreach (var sy in slits)
+            {
+                mb.AddBox(new Vector3(cx, (cursor + sy) * 0.5f, z), new Vector3(lw, sy - cursor, leafT));
+                // スリット部: 両脇は框、間はガラス
+                mb.AddBox(new Vector3(cx - lw * 0.5f + stile * 0.5f, sy + slitH * 0.5f, z), new Vector3(stile, slitH, leafT));
+                mb.AddBox(new Vector3(cx + lw * 0.5f - stile * 0.5f, sy + slitH * 0.5f, z), new Vector3(stile, slitH, leafT));
+                mbGlass.AddBox(new Vector3(cx, sy + slitH * 0.5f, z), new Vector3(lw - stile * 2f, slitH, 0.006f));
+                cursor = sy + slitH;
+            }
+            mb.AddBox(new Vector3(cx, (cursor + y1) * 0.5f, z), new Vector3(lw, y1 - cursor, leafT));
+            var leaf = new GameObject("Leaf");
+            leaf.transform.SetParent(parent, false);
+            AddMesh(leaf, mb, leafMat);
+            var glass = new GameObject("Glass");
+            glass.transform.SetParent(parent, false);
+            AddMesh(glass, mbGlass, MaterialLibrary.Glass, false);
+        }
+
         static void AddMesh(GameObject go, MeshBuilder mb, Material m, bool shadows = true)
         {
             if (mb.VertexCount == 0) return;
@@ -509,7 +758,7 @@ namespace HomeMake
             var def = FurnitureCatalog.Get(f.type);
             if (def == null) return null;
             EnsureRoots();
-            var go = FurnitureCatalog.Create(def, f.color, furnitureRoot);
+            var go = FurnitureCatalog.Create(def, f.color, furnitureRoot, FurnitureCatalog.SizeOf(def, f));
             go.name = "Furniture_" + f.id + "_" + def.id;
             go.transform.localPosition = new Vector3(f.pos.x, FurnitureBaseY(current, f), f.pos.y);
             go.transform.localRotation = Quaternion.Euler(0f, f.rotation, 0f);

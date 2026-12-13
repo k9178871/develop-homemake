@@ -859,6 +859,7 @@ namespace HomeMake
                 case OpeningType.SlidingDoor: return "引き戸";
                 case OpeningType.Window: return "腰窓";
                 case OpeningType.TallWindow: return "掃き出し窓";
+                case OpeningType.FoldingDoor: return "折れ戸";
                 default: return "ドア";
             }
         }
@@ -1246,7 +1247,8 @@ namespace HomeMake
                     if (def == null) break;
                     float y = plan ? PlanY : HomeBuilder.FurnitureBaseY(project, f) + 0.02f;
                     var rot = Quaternion.Euler(0, f.rotation, 0);
-                    float hx = def.size.x * 0.5f + 0.03f, hz = def.size.z * 0.5f + 0.03f;
+                    var fsz = FurnitureCatalog.SizeOf(def, f);
+                    float hx = fsz.x * 0.5f + 0.03f, hz = fsz.z * 0.5f + 0.03f;
                     var center = new Vector3(f.pos.x, y, f.pos.y);
                     var pts = new[]
                     {
@@ -1352,7 +1354,7 @@ namespace HomeMake
 
         static readonly (Tool tool, string label)[] ToolButtons =
         {
-            (Tool.View, "見る"), (Tool.Background, "下絵"), (Tool.Wall, "壁"), (Tool.Room, "部屋"),
+            (Tool.View, "見る"), (Tool.Background, "下絵"),
             (Tool.Opening, "ドア窓"), (Tool.Furniture, "家具"), (Tool.File, "保存"),
         };
 
@@ -1557,10 +1559,26 @@ namespace HomeMake
             if (wall == null) return;
             GUILayout.Label($"長さ {wall.Length:0.00} m", Ui.label);
             Ui.Space(4);
-            GUILayout.Label("色", Ui.small);
+            HomeBuilder.ExteriorSides(project, wall, out bool outPlus, out bool outMinus);
+            if (outPlus || outMinus)
+            {
+                var cur = ExteriorFinishes.Get(string.IsNullOrEmpty(wall.exterior) ? project.exteriorFinish : wall.exterior);
+                GUILayout.Label($"外壁: {(cur != null ? $"{cur.series} {cur.name} ({cur.id})" : "-")}", Ui.label);
+                GUILayout.Label("家全体の外壁 (ハイドロテクトタイル)", Ui.small);
+                var hts = ExteriorFinishes.OfSeries(ExteriorFinishes.Hydrotect);
+                int hi = ChipGrid(hts.ConvertAll(f => f.name).ToArray(), hts.FindIndex(f => f.id == project.exteriorFinish), w, 96f);
+                if (hi >= 0) { RecordUndo(); project.exteriorFinish = hts[hi].id; Changed(); }
+                GUILayout.Label("この壁だけ変える (アクセント: グレイスタイル)", Ui.small);
+                var grs = ExteriorFinishes.OfSeries(ExteriorFinishes.Grace);
+                int gi = ChipGrid(grs.ConvertAll(f => f.name).ToArray(), grs.FindIndex(f => f.id == wall.exterior), w, 96f);
+                if (gi >= 0) { RecordUndo(); wall.exterior = grs[gi].id; Changed(); }
+                if (!string.IsNullOrEmpty(wall.exterior) && Ui.Button("この壁を家全体の外壁に戻す")) { RecordUndo(); wall.exterior = ""; Changed(); }
+                Ui.Space(4);
+            }
+            GUILayout.Label("室内側の色", Ui.small);
             var c = Ui.Swatches(wall.color, w);
             if (c.HasValue) { RecordUndo(); wall.color = c.Value; Changed(); }
-            GUILayout.Label("仕上げ", Ui.small);
+            GUILayout.Label("室内側の仕上げ", Ui.small);
             var pats = MaterialLibrary.WallPatterns;
             int pi = ChipGrid(PatternLabels(pats), Array.IndexOf(pats, (SurfacePattern)wall.pattern), w);
             if (pi >= 0) { RecordUndo(); wall.pattern = (int)pats[pi]; Changed(); }
@@ -1584,7 +1602,7 @@ namespace HomeMake
             var wall = SelWall;
             var o = SelOpening;
             if (wall == null || o == null) return;
-            string[] types = { "ドア", "引き戸", "腰窓", "掃き出し窓" };
+            string[] types = { "ドア", "引き戸", "腰窓", "掃き出し窓", "折れ戸" };
             int ti = ChipGrid(types, o.type, w, 70f);
             if (ti >= 0 && ti != o.type)
             {
@@ -1599,12 +1617,22 @@ namespace HomeMake
             if (Ui.Stepper("高さ", ref height, 0.05f, 0.2f, wall.height)) { RecordUndo(); o.height = height; Changed(); }
             if (Ui.Stepper("床からの高さ", ref sill, 0.05f, 0f, Mathf.Max(0f, wall.height - 0.2f))) { RecordUndo(); o.sill = sill; Changed(); }
             if (Ui.Stepper("位置", ref off, 0.05f, o.width * 0.5f, Mathf.Max(o.width * 0.5f, len - o.width * 0.5f))) { RecordUndo(); o.offset = off; Changed(); }
-            if (o.Type == OpeningType.Door)
+            if (o.Type == OpeningType.Door || o.Type == OpeningType.FoldingDoor)
             {
                 Ui.Space(4);
                 if (Ui.Button("開く向きを反対にする")) { RecordUndo(); o.flip = !o.flip; Changed(); }
                 if (Ui.Button("蝶番を反対側にする")) { RecordUndo(); o.hingeEnd = !o.hingeEnd; Changed(); }
                 if (Ui.Button(o.glass ? "扉: 半透明 → ふつうの扉にする" : "扉: ふつう → 半透明にする")) { RecordUndo(); o.glass = !o.glass; Changed(); }
+            }
+            if (o.Type == OpeningType.SlidingDoor)
+            {
+                Ui.Space(4);
+                GUILayout.Label("引き戸の種類", Ui.small);
+                string[] styles = { "インセット", "アウトセット", "スリットスライダー" };
+                int si = ChipGrid(styles, o.slideStyle, w, 110f);
+                if (si >= 0 && si != o.slideStyle) { RecordUndo(); o.slideStyle = si; Changed(); }
+                if (Ui.Button("扉を壁の反対の面にする")) { RecordUndo(); o.flip = !o.flip; Changed(); }
+                if ((SlideStyle)o.slideStyle != SlideStyle.SlitSlider && Ui.Button("開ける向きを反対にする")) { RecordUndo(); o.slideToEnd = !o.slideToEnd; Changed(); }
             }
             Ui.Space(4);
             if (Ui.Button("削除")) DeleteSelection();
@@ -1622,10 +1650,16 @@ namespace HomeMake
             GUILayout.Label("床材", Ui.small);
             var pats = MaterialLibrary.FloorPatterns;
             int pi = ChipGrid(PatternLabels(pats), Array.IndexOf(pats, (SurfacePattern)r.pattern), w);
-            if (pi >= 0) { RecordUndo(); r.pattern = (int)pats[pi]; r.color = DefaultFloorColor(pats[pi]); Changed(); }
+            if (pi >= 0) { RecordUndo(); r.finish = ""; r.pattern = (int)pats[pi]; r.color = DefaultFloorColor(pats[pi]); Changed(); }
             GUILayout.Label("色", Ui.small);
             var c = Ui.Swatches(r.color, w);
-            if (c.HasValue) { RecordUndo(); r.color = c.Value; Changed(); }
+            if (c.HasValue) { RecordUndo(); r.finish = ""; r.color = c.Value; Changed(); }
+            string rf = r.finish;
+            GUILayout.Label("フローリング (モクリア)", Ui.small);
+            var mqs = ExteriorFinishes.OfSeries(ExteriorFinishes.Moqulia);
+            int mi = ChipGrid(mqs.ConvertAll(f => f.name.Replace("・ウォールナット", "")).ToArray(), mqs.FindIndex(f => f.id == rf), w, 80f);
+            if (mi >= 0 && mqs[mi].id != rf) { RecordUndo(); r.finish = mqs[mi].id; r.pattern = (int)SurfacePattern.Wood; Changed(); }
+            if (GraceTileChips(ref rf, w)) { RecordUndo(); r.finish = rf; Changed(); }
             Ui.Space(4);
             if (Ui.Button("この部屋 (床) を削除")) DeleteSelection();
         }
@@ -1637,13 +1671,27 @@ namespace HomeMake
             GUILayout.Label($"広さ {g.Area:0.00} ㎡ ({g.Area / 3.30579f:0.0} 坪)", Ui.label);
             GUILayout.Label("色", Ui.small);
             var c = Ui.Swatches(g.color, w);
-            if (c.HasValue) { RecordUndo(); g.color = c.Value; Changed(); }
+            if (c.HasValue) { RecordUndo(); g.finish = ""; g.color = c.Value; Changed(); }
             GUILayout.Label("仕上げ", Ui.small);
             var pats = MaterialLibrary.FloorPatterns;
             int pi = ChipGrid(PatternLabels(pats), Array.IndexOf(pats, (SurfacePattern)g.pattern), w);
-            if (pi >= 0) { RecordUndo(); g.pattern = (int)pats[pi]; Changed(); }
+            if (pi >= 0) { RecordUndo(); g.finish = ""; g.pattern = (int)pats[pi]; Changed(); }
+            string gf = g.finish;
+            if (GraceTileChips(ref gf, w)) { RecordUndo(); g.finish = gf; Changed(); }
             Ui.Space(4);
             if (Ui.Button("この区画を削除")) DeleteSelection();
+        }
+
+        /// <summary>グレイスタイル (ポーチ・玄関土間) の色を選ぶチップ。選ばれたら true。</summary>
+        bool GraceTileChips(ref string finish, float w)
+        {
+            GUILayout.Label("グレイスタイル (300×600)", Ui.small);
+            var grs = ExteriorFinishes.OfSeries(ExteriorFinishes.Grace);
+            string cur = finish;
+            int gi = ChipGrid(grs.ConvertAll(f => f.name).ToArray(), grs.FindIndex(f => f.id == cur), w, 96f);
+            if (gi < 0 || grs[gi].id == finish) return false;
+            finish = grs[gi].id;
+            return true;
         }
 
         void PanelSelectedFence(float w)
@@ -1692,6 +1740,7 @@ namespace HomeMake
             var r = SelectedRoof;
             if (r == null) return;
             GUILayout.Label($"勾配 {r.pitch * 10f:0.#}/10 ・ 低い側の高さ {r.height:0.00} m", Ui.small);
+            if (Ui.Button(r.solar ? "太陽光パネル一体型 → ふつうの屋根にする" : "ふつうの屋根 → 太陽光パネル一体型にする")) { RecordUndo(); r.solar = !r.solar; Changed(); }
             GUILayout.Label("色", Ui.small);
             var c = Ui.Swatches(r.color, w);
             if (c.HasValue) { RecordUndo(); r.color = c.Value; Changed(); }
@@ -1705,7 +1754,15 @@ namespace HomeMake
             var f = SelFurniture;
             if (f == null) return;
             var def = FurnitureCatalog.Get(f.type);
-            if (def != null) GUILayout.Label($"幅 {def.size.x:0.00} × 奥行 {def.size.z:0.00} × 高さ {def.size.y:0.00} m", Ui.small);
+            var sz = FurnitureCatalog.SizeOf(def, f);
+            if (def != null) GUILayout.Label($"幅 {sz.x:0.00} × 奥行 {sz.z:0.00} × 高さ {sz.y:0.00} m", Ui.small);
+            if (def != null && def.resizable)
+            {
+                float sw = sz.x, sd = sz.z, sh = sz.y;
+                if (Ui.Stepper("幅", ref sw, 0.05f, 0.3f, 6f)) { RecordUndo(); f.size = new Vector3(sw, sh, sd); Changed(); }
+                if (Ui.Stepper("奥行", ref sd, 0.05f, 0.2f, 2f)) { RecordUndo(); f.size = new Vector3(sw, sh, sd); Changed(); }
+                if (Ui.Stepper("高さ", ref sh, 0.05f, 0.3f, 2.4f)) { RecordUndo(); f.size = new Vector3(sw, sh, sd); Changed(); }
+            }
             GUILayout.Label("選択中の家具はドラッグで移動できます", Ui.small);
             GUILayout.BeginHorizontal();
             if (Ui.Button("左 90°")) RotateFurniture(-90f);
@@ -1827,7 +1884,7 @@ namespace HomeMake
         void PanelOpening(float w)
         {
             GUILayout.Label("種類を選んでから、壁をタップすると付けられます。付けた後は「見る」でタップして大きさを変えられます。", Ui.label);
-            string[] types = { "ドア", "引き戸", "腰窓", "掃き出し窓" };
+            string[] types = { "ドア", "引き戸", "腰窓", "掃き出し窓", "折れ戸" };
             int ti = ChipGrid(types, (int)newOpType, w, 70f);
             if (ti >= 0)
             {

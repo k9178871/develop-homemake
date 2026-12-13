@@ -102,7 +102,7 @@ namespace HomeMake
             return new Material(sh);
         }
 
-        static Material LitBase => litBase != null ? litBase : (litBase = LoadBase("Lit", "Standard"));
+        internal static Material LitBase => litBase != null ? litBase : (litBase = LoadBase("Lit", "Standard"));
         static Material SpriteBase => spriteBase != null ? spriteBase : (spriteBase = LoadBase("Sprite", "Sprites/Default"));
 
         public static Material Glass
@@ -167,7 +167,7 @@ namespace HomeMake
 
         const int N = 256;
 
-        static float Hash(int x, int y, int seed)
+        internal static float Hash(int x, int y, int seed)
         {
             unchecked
             {
@@ -189,7 +189,7 @@ namespace HomeMake
         }
 
         // 継ぎ目なくタイルできるノイズ (周期 period)
-        static float TileNoise(float x, float y, int period, int seed)
+        internal static float TileNoise(float x, float y, int period, int seed)
         {
             int xi = Mathf.FloorToInt(x), yi = Mathf.FloorToInt(y);
             float xf = x - xi, yf = y - yi;
